@@ -1,0 +1,104 @@
+# frozen_string_literal: true
+
+require_relative '../test_helper'
+require_relative '../support/controlled_async_transport'
+
+class SpriteStack
+  Text = Struct.new(:text, :visible)
+
+  def initialize(*)
+    @texts = []
+  end
+
+  def add_text(*)
+    text = Text.new('', true)
+    @texts << text
+    text
+  end
+end
+
+module GamePlay
+  class BaseCleanUpdate
+    attr_reader :viewport
+
+    def initialize
+      @viewport = Object.new
+    end
+
+    def create_graphics
+      true
+    end
+
+    def main_end
+      true
+    end
+  end
+
+  class Menu
+    class << self
+      attr_reader :registered_buttons
+
+      def register_button(action, &condition)
+        @registered_buttons ||= []
+        @registered_buttons << [action, condition]
+      end
+    end
+  end
+end
+
+require_relative '../../scripts/00000 Plugins/00013 Ranking/00000 LeaderboardScreen'
+
+class LeaderboardMenuTest < Minitest::Test
+  class MenuHost
+    class << self
+      def register_button(_action, &_condition)
+      end
+    end
+
+    attr_reader :scene_call
+
+    def call_scene(scene, transport)
+      @scene_call = [scene, transport]
+    end
+  end
+
+  def setup
+    DungeonCritters::Online::LeaderboardMenuEntry.configure(nil)
+  end
+
+  def test_registers_a_conditional_public_ranking_action
+    action, condition = GamePlay::Menu.registered_buttons.last
+
+    assert_equal :open_leaderboard, action
+    refute condition.call
+
+    transport = DungeonCritters::Online::ControlledAsyncTransport.new
+    DungeonCritters::Online::LeaderboardMenuEntry.configure(transport)
+    assert condition.call
+  end
+
+  def test_opens_a_non_blocking_scene_with_the_configured_transport
+    transport = DungeonCritters::Online::ControlledAsyncTransport.new
+    DungeonCritters::Online::LeaderboardMenuEntry.configure(transport)
+    DungeonCritters::Online::LeaderboardMenuEntry.register_with(MenuHost)
+    menu = MenuHost.new
+
+    menu.open_leaderboard
+
+    assert_equal DungeonCritters::Online::LeaderboardScene, menu.scene_call.first
+    assert_same transport, menu.scene_call.last
+  end
+
+  def test_scene_presents_loading_and_empty_states
+    transport = DungeonCritters::Online::ControlledAsyncTransport.new
+    transport.enqueue_response(status: 200, headers: {}, body: '{"items":[],"next_cursor":null}')
+    scene = DungeonCritters::Online::LeaderboardScene.new(transport)
+
+    scene.send(:create_graphics)
+    assert scene.screen.loading?
+    scene.update_graphics
+
+    assert scene.screen.ready?
+    assert_empty scene.screen.rows
+  end
+end

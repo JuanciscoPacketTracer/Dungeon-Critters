@@ -1,0 +1,298 @@
+# frozen_string_literal: true
+
+require 'timeout'
+require 'tempfile'
+require_relative '../test_helper'
+require_relative '../support/controlled_transport'
+
+class Scene_Map
+  class << self
+    attr_reader :auth_calls
+
+    def add_call_scene(name, &block)
+      @auth_calls ||= {}
+      @auth_calls[name] = block
+    end
+  end
+
+  def update
+    true
+  end
+end
+
+module Input
+  class << self
+    attr_accessor :keyboard_opened
+
+    def open_virtual_keyboard
+      self.keyboard_opened = true
+    end
+  end
+end
+
+module UI
+  class Window
+    Text = Struct.new(:text)
+
+    def initialize(*_args)
+    end
+
+    def add_text(*_args)
+      Text.new
+    end
+  end
+end
+
+require_relative '../../scripts/00001 Online/00000 AuthClient'
+
+module GamePlay
+  class BaseCleanUpdate
+    def initialize
+    end
+
+    def create_viewport
+    end
+  end
+end
+
+require_relative '../../scripts/00001 Online/00001 AuthScene'
+
+class AuthSceneTest < Minitest::Test
+  RESPONSE_HEADERS = { 'Content-Type' => 'application/json' }.freeze
+
+  def test_login_form_masks_password_and_does_not_inspect_it
+    form = DungeonCritters::Online::LoginForm.new
+    form.input("player@example.com\nsecret-password")
+
+    assert_equal 'player@example.com', form.email
+    assert_equal 'secret-password', form.password
+    assert_equal '*' * 15, form.masked_password
+    refute_includes form.inspect, 'secret-password'
+    refute_includes form.inspect, '***************'
+  end
+
+  def test_cancelled_login_cannot_install_a_late_session
+    transport = BlockingTransport.new('/v1/sessions')
+    auth = DungeonCritters::Online::GameAuth.new(transport: transport)
+    transport.enqueue('/v1/sessions', 200, session_json('access-1', 'refresh-1'))
+    transport.enqueue('/v1/sessions/current', 200, '{"revoked":true}')
+
+    operation = auth.login(email: 'player@example.com', password: 'secret-password')
+    transport.started.pop
+    auth.cancel_pending_operations
+    transport.release
+
+    result = operation.wait(2)
+
+    assert result.cancelled?
+    refute auth.authenticated?
+    assert_equal ['refresh-1'], transport.revoked_tokens
+    refute_includes result.inspect, 'secret-password'
+    refute_includes result.inspect, 'refresh-1'
+  end
+
+  def test_update_starts_automatic_refresh_without_waiting
+    now = Time.utc(2026, 11, 20, 20, 0, 0)
+    clock = -> { now }
+    transport = BlockingTransport.new('/v1/sessions/refresh')
+    auth = DungeonCritters::Online::GameAuth.new(
+      transport: transport, clock: clock, refresh_lead: 5
+    )
+    transport.enqueue('/v1/sessions', 200, session_json('access-1', 'refresh-1', access_expires_at: now + 10))
+    assert auth.login(email: 'player@example.com', password: 'secret-password').wait(2).success?
+    auth.update
+
+    now += 6
+    transport.enqueue('/v1/sessions/refresh', 200,
+                      session_json('access-2', 'refresh-2', access_expires_at: now + 60))
+    auth.update
+
+    transport.started.pop
+    assert_equal 'refresh-1', JSON.parse(transport.requests.last[:body]).fetch('refresh_token')
+    assert_equal({ 'Authorization' => 'Bearer access-1' }, auth.authorization_headers)
+
+    transport.release
+    Timeout.timeout(2) do
+      sleep(0.001) until auth.authorization_headers == { 'Authorization' => 'Bearer access-2' }
+    end
+    refute_includes auth.authorization_headers.inspect, 'refresh-2'
+  end
+
+  def test_automatic_refresh_retries_transient_errors_with_bounded_backoff
+    now = Time.utc(2026, 11, 20, 20, 0, 0)
+    transport = DungeonCritters::Online::ControlledTransport.new
+    auth = DungeonCritters::Online::GameAuth.new(
+      transport: transport,
+      clock: -> { now },
+      refresh_lead: 0,
+      refresh_backoff: [2, 4]
+    )
+    transport.enqueue_response(
+      status: 200, headers: RESPONSE_HEADERS,
+      body: session_json('access-1', 'refresh-1', access_expires_at: now + 1)
+    )
+    assert auth.login(email: 'player@example.com', password: 'secret-password').wait(2).success?
+
+    now += 1
+    transport.enqueue_response(status: 503, headers: {}, body: 'offline')
+    auth.update
+    wait_for_requests(transport, 2)
+    wait_for_status(auth, 'No se pudo renovar la sesión. Reintentando...')
+    assert_equal 'No se pudo renovar la sesión. Reintentando...', auth.status_message
+    auth.update
+
+    now += 1
+    auth.update
+    assert_equal 2, transport.requests.length
+
+    now += 1
+    transport.enqueue_response(status: 503, headers: {}, body: 'offline')
+    auth.update
+    wait_for_requests(transport, 3)
+    wait_for_status(auth, 'No se pudo renovar la sesión. Reintentando...')
+    assert_equal 'No se pudo renovar la sesión. Reintentando...', auth.status_message
+    auth.update
+
+    now += 4
+    transport.enqueue_response(status: 503, headers: {}, body: 'offline')
+    auth.update
+    auth.update
+    wait_for_requests(transport, 4)
+    wait_for_status(auth, 'No se pudo renovar la sesión. Se detuvieron los reintentos.')
+    assert_equal 'No se pudo renovar la sesión. Se detuvieron los reintentos.', auth.status_message
+    refute auth.requires_login?
+  end
+
+  def test_invalid_automatic_refresh_stops_retries_and_requests_login
+    now = Time.utc(2026, 11, 20, 20, 0, 0)
+    transport = DungeonCritters::Online::ControlledTransport.new
+    auth = DungeonCritters::Online::GameAuth.new(
+      transport: transport, clock: -> { now }, refresh_lead: 0
+    )
+    transport.enqueue_response(
+      status: 200, headers: RESPONSE_HEADERS,
+      body: session_json('access-1', 'refresh-1', access_expires_at: now + 1)
+    )
+    assert auth.login(email: 'player@example.com', password: 'secret-password').wait(2).success?
+
+    now += 1
+    transport.enqueue_response(status: 401, headers: {}, body: '{"code":"invalid_session"}')
+    auth.update
+    wait_for_requests(transport, 2)
+    wait_for_status(auth, 'La sesión ya no es válida. Inicia sesión de nuevo.')
+
+    assert auth.requires_login?
+    refute auth.authenticated?
+    assert_equal 'La sesión ya no es válida. Inicia sesión de nuevo.', auth.status_message
+    auth.update
+    assert_equal 2, transport.requests.length
+  end
+
+  def test_missing_configuration_is_shown_without_opening_authentication
+    DungeonCritters::Online::GameAuthRuntime.clear_configuration
+    scene = DungeonCritters::Online::GameAuthScene.new
+    Input.keyboard_opened = false
+    scene.send(:create_graphics)
+
+    assert_equal 'La autenticación online no está configurada.', scene.instance_variable_get(:@status)
+    assert_equal :configuration, scene.instance_variable_get(:@mode)
+    refute Input.keyboard_opened
+  end
+
+  def test_invalid_environment_configuration_is_rejected_without_raising
+    old_url = ENV['DUNGEON_CRITTERS_API_URL']
+    old_ca = ENV['DUNGEON_CRITTERS_CA_FILE']
+    ca_file = Tempfile.new('malformed-ca')
+    ca_file.write('not a PEM certificate')
+    ca_file.close
+    ENV['DUNGEON_CRITTERS_API_URL'] = 'https://api.example.test'
+    ENV['DUNGEON_CRITTERS_CA_FILE'] = ca_file.path
+
+    assert_equal false, DungeonCritters::Online::GameAuthRuntime.configure_from_environment
+    refute DungeonCritters::Online::GameAuthRuntime.configured?
+    assert_equal 'La autenticación online no está configurada.',
+                 DungeonCritters::Online::GameAuthRuntime.configuration_message
+  ensure
+    ENV['DUNGEON_CRITTERS_API_URL'] = old_url
+    ENV['DUNGEON_CRITTERS_CA_FILE'] = old_ca
+    ca_file&.unlink
+    DungeonCritters::Online::GameAuthRuntime.clear_configuration
+  end
+
+  def test_project_load_order_installs_scene_hook_before_auth_entry
+    assert_includes Scene_Map.ancestors, DungeonCritters::Online::SceneMapAuthHook
+    assert Scene_Map.auth_calls.key?(:call_game_auth)
+
+    files = Dir[File.expand_path('../../scripts/00001 Online/*.rb', __dir__)].sort
+    assert_operator files.index { |file| file.end_with?('00000 AuthClient.rb') },
+                    :<,
+                    files.index { |file| file.end_with?('00001 AuthScene.rb') }
+    loader = File.read(
+      'C:\\Users\\JUAN2\\AppData\\Local\\Programs\\pokemon-studio\\resources\\psdk-binaries\\pokemonsdk\\scripts\\ScriptLoad.rb'
+    )
+    assert_operator loader.index('load_vscode_scripts(VSCODE_SCRIPT_PATH'),
+                    :<,
+                    loader.index('load_vscode_scripts(PROJECT_SCRIPT_PATH')
+  end
+
+  private
+
+  def wait_for_requests(transport, count)
+    Timeout.timeout(2) do
+      sleep(0.001) until transport.requests.length >= count
+    end
+  end
+
+  def wait_for_status(auth, status)
+    Timeout.timeout(2) do
+      sleep(0.001) until auth.status_message == status
+    end
+  end
+
+  def session_json(access, refresh, access_expires_at: Time.utc(2026, 11, 20, 20, 0, 10))
+    JSON.generate(
+      'access_token' => access,
+      'refresh_token' => refresh,
+      'expires_at' => access_expires_at.iso8601,
+      'access_expires_at' => access_expires_at.iso8601,
+      'refresh_expires_at' => (access_expires_at + 86_400).iso8601
+    )
+  end
+
+  class BlockingTransport
+    Response = Struct.new(:status, :headers, :body)
+
+    attr_reader :requests, :started
+
+    def initialize(blocked_path)
+      @blocked_path = blocked_path
+      @responses = Hash.new { |hash, path| hash[path] = [] }
+      @requests = []
+      @started = Queue.new
+      @release = Queue.new
+    end
+
+    def enqueue(path, status, body)
+      @responses[path] << Response.new(status, RESPONSE_HEADERS, body)
+    end
+
+    def request(method:, path:, headers:, body:)
+      @requests << { method: method, path: path, headers: headers, body: body }
+      if path == @blocked_path
+        @started << true
+        @release.pop
+      end
+      @responses.fetch(path).shift || raise("unexpected request #{method} #{path}")
+    end
+
+    def release
+      @release << true
+    end
+
+    def revoked_tokens
+      @requests.select { |request| request[:path] == '/v1/sessions/current' }.map do |request|
+        JSON.parse(request[:body]).fetch('refresh_token')
+      end
+    end
+  end
+end

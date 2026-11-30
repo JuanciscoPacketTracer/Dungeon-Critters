@@ -1,12 +1,6 @@
 class Spriteset_Map
   # Plugin adding the fog effect to the Spriteset_Map
   module FogPlugin
-    def init_sprites
-      super
-      @fog = Plane.new(@viewport1)
-      @fog.z = 3000
-    end
-
     private
     # Update some fog sprite parameters
     def update_fog_sprite_parameters
