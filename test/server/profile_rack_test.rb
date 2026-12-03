@@ -9,7 +9,7 @@ class ProfileRackTest < Minitest::Test
   def setup
     @store = DungeonCritters::Server::InMemoryStore.new
     @session_service = Class.new do
-      def current(access_token:)
+      def current(access_token:, require_verified: true)
         raise DungeonCritters::Server::AuthenticationError unless access_token == 'access-token'
 
         { 'user_id' => 'account-a' }
@@ -53,6 +53,15 @@ class ProfileRackTest < Minitest::Test
 
     assert_equal 401, response.status
     assert_equal 'authentication_failed', JSON.parse(response.body).fetch('code')
+  end
+
+  def test_verified_account_without_an_alias_has_an_explicit_empty_profile
+    response = Rack::MockRequest.new(@app).get(
+      '/v1/profile', 'HTTP_AUTHORIZATION' => 'Bearer access-token'
+    )
+
+    assert_equal 200, response.status
+    assert_equal({ 'alias' => nil }, JSON.parse(response.body))
   end
 
   def test_profile_reports_alias_uniqueness_as_a_conflict

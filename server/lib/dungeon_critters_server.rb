@@ -25,7 +25,13 @@ module DungeonCritters
 
     ACCESS_TOKEN_TTL = 15 * 60
     REFRESH_TOKEN_TTL = 30 * 24 * 60 * 60
-    VERIFICATION_TTL = 24 * 60 * 60
+    VERIFICATION_TTL = 30 * 60
+    PASSWORD_RECOVERY_TTL = 30 * 60
+    RECOVERY_RATE_LIMIT_WINDOW = 60 * 60
+    RECOVERY_ACCOUNT_LIMIT = 3
+    RECOVERY_IP_LIMIT = 20
+    RECOVERY_BACKOFF_BASE = 60
+    RECOVERY_BACKOFF_MAX = 24 * 60 * 60
     ALIAS_CHANGE_INTERVAL = 30 * 24 * 60 * 60
     ALIAS_RESERVATION_TTL = 90 * 24 * 60 * 60
     OUTBOX_CLAIM_TTL = 5 * 60
@@ -33,6 +39,7 @@ module DungeonCritters
 
     class ValidationError < StandardError; end
     class AuthenticationError < StandardError; end
+    class EmailVerificationRequired < AuthenticationError; end
     class ConflictError < StandardError; end
     class ConfigurationError < StandardError; end
     class OutboxPersistenceError < StandardError; end
@@ -45,8 +52,11 @@ module DungeonCritters
                          :access_expires_at, :refresh_expires_at, :revoked_at, :created_at, keyword_init: true)
     Verification = Struct.new(:user_id, :token_digest, :expires_at, :used_at, keyword_init: true)
     OutboxMessage = Struct.new(:id, :email, :user_id, :token_digest, :nonce, :expires_at, :key_version,
-                               :sent_at, :claimed_at, :claim_token, :attempts, :next_attempt_at, :terminal_at,
-                               :created_at, keyword_init: true)
+                               :purpose, :sent_at, :claimed_at, :claim_token, :attempts, :next_attempt_at,
+                               :terminal_at, :created_at, keyword_init: true)
+    PasswordRecovery = Struct.new(:user_id, :token_digest, :expires_at, :used_at, keyword_init: true)
+    RecoveryRateLimit = Struct.new(:scope, :key_digest, :window_started_at, :request_count, :blocked_until,
+                                   :backoff_level, keyword_init: true)
     PublicProfile = Struct.new(:user_id, :public_alias, :alias_normalized, :alias_changed_at, :created_at,
                                keyword_init: true)
     AliasReservation = Struct.new(:alias_normalized, :user_id, :released_at, keyword_init: true)
@@ -61,6 +71,10 @@ module DungeonCritters
       def digest(token)
         Digest::SHA256.hexdigest(token.to_s)
       end
+
+      def fingerprint(value, secret:)
+        OpenSSL::HMAC.hexdigest('SHA256', secret, value.to_s)
+      end
     end
 
     class VerificationTokenCodec
@@ -68,6 +82,8 @@ module DungeonCritters
         @secrets = secrets.transform_keys(&:to_s)
         @current_version = current_version.to_s
         raise ConfigurationError if @secrets.empty? || !@secrets.key?(@current_version)
+
+        @fingerprint_secret = @secrets.min_by { |version, _secret| version }.last
       end
 
       def self.from_env(environment: ENV.fetch('RACK_ENV', 'development'))
@@ -95,24 +111,39 @@ module DungeonCritters
       rescue KeyError
         raise ConfigurationError
       end
+
+      def fingerprint(value)
+        TokenCodec.fingerprint(value, secret: @fingerprint_secret)
+      end
+
+      def issue_password_recovery(user_id:, nonce:, expires_at:, key_version: @current_version)
+        secret = @secrets.fetch(key_version.to_s)
+        payload = ['password_recovery', key_version, user_id, nonce, expires_at.to_i].join('|')
+        Base64.urlsafe_encode64(OpenSSL::HMAC.digest('SHA256', secret, payload), padding: false)
+      rescue KeyError
+        raise ConfigurationError
+      end
     end
 
     class PasswordHasher
       PARAMETERS = { m_cost: 19_456, t_cost: 2, parallelism: 1 }.freeze
+      HASH_MUTEX = Mutex.new
 
       def initialize(implementation = nil)
         @implementation = implementation || load_argon2id
-        @dummy_digest = @implementation::Password.create('invalid login password', **PARAMETERS).to_s
+        @dummy_digest = HASH_MUTEX.synchronize do
+          @implementation::Password.create('invalid login password', **PARAMETERS).to_s
+        end
       end
 
       def digest(password)
         raise ValidationError, 'invalid password' unless password.is_a?(String) && password.length >= 12
 
-        @implementation::Password.create(password, **PARAMETERS).to_s
+        HASH_MUTEX.synchronize { @implementation::Password.create(password, **PARAMETERS).to_s }
       end
 
       def verify(password, digest)
-        @implementation::Password.new(digest).is_password?(password)
+        HASH_MUTEX.synchronize { @implementation::Password.new(digest).is_password?(password) }
       rescue StandardError
         false
       end
@@ -132,7 +163,8 @@ module DungeonCritters
     end
 
     class InMemoryStore
-      attr_reader :users, :sessions, :verifications, :outbox, :profiles, :alias_reservations
+      attr_reader :users, :sessions, :verifications, :outbox, :profiles, :alias_reservations,
+                  :password_recoveries, :recovery_rate_limits
 
       def initialize
         @users = {}
@@ -141,15 +173,19 @@ module DungeonCritters
         @outbox = {}
         @profiles = {}
         @alias_reservations = {}
+        @password_recoveries = {}
+        @recovery_rate_limits = {}
         @mutex = Mutex.new
       end
 
       def transaction
         @mutex.synchronize do
-          snapshot = Marshal.dump([@users, @sessions, @verifications, @outbox, @profiles, @alias_reservations])
+          snapshot = Marshal.dump([@users, @sessions, @verifications, @outbox, @profiles, @alias_reservations,
+                                   @password_recoveries, @recovery_rate_limits])
           yield self
         rescue StandardError
-          @users, @sessions, @verifications, @outbox, @profiles, @alias_reservations = Marshal.load(snapshot)
+          @users, @sessions, @verifications, @outbox, @profiles, @alias_reservations,
+            @password_recoveries, @recovery_rate_limits = Marshal.load(snapshot)
           raise
         end
       end
@@ -164,15 +200,18 @@ module DungeonCritters
         'users' => %w[id email password_digest verified_at created_at],
         'email_verifications' => %w[token_digest user_id expires_at used_at],
         'email_outbox' => %w[id email user_id token_digest nonce expires_at key_version sent_at claimed_at claim_token
-                              attempts next_attempt_at terminal_at created_at],
+                              purpose attempts next_attempt_at terminal_at created_at],
         'sessions' => %w[id user_id access_token_digest refresh_token_digest access_expires_at refresh_expires_at
                           revoked_at created_at],
         'public_profiles' => %w[user_id public_alias alias_normalized alias_changed_at created_at],
-        'public_alias_reservations' => %w[alias_normalized user_id released_at]
+        'public_alias_reservations' => %w[alias_normalized user_id released_at],
+        'password_recoveries' => %w[token_digest user_id expires_at used_at],
+        'password_recovery_rate_limits' => %w[scope key_digest window_started_at request_count blocked_until
+                                               backoff_level]
       }.freeze
       REQUIRED_OUTBOX_COLUMNS = %w[
         id email user_id token_digest nonce expires_at key_version sent_at claimed_at claim_token attempts
-        next_attempt_at terminal_at created_at
+        purpose next_attempt_at terminal_at created_at
       ].freeze
 
       def self.validate_outbox_columns(columns)
@@ -197,7 +236,7 @@ module DungeonCritters
           raise ConfigurationError,
                 "database schema is missing tables: #{missing_tables.join(', ')}; apply " \
                 'server/db/001_sessions.sql, server/db/002_outbox_retry_state.sql, ' \
-                'server/db/20261119_34_cloud_save_versions.sql, then ' \
+                'server/db/003_password_recovery.sql, server/db/20261119_34_cloud_save_versions.sql, then ' \
                 'server/db/20261120_25_public_profiles.sql'
         end
         if names_by_table['email_outbox'].include?('token')
@@ -230,14 +269,18 @@ module DungeonCritters
             @connection.exec('SELECT pg_advisory_xact_lock(23)')
             load_rows
             snapshot = Marshal.dump([@users, @sessions, @verifications, @outbox, @profiles,
-                                     @alias_reservations, @loaded_alias_reservation_keys])
+                                     @alias_reservations, @password_recoveries, @recovery_rate_limits,
+                                     @loaded_alias_reservation_keys, @loaded_password_recovery_keys,
+                                     @loaded_recovery_rate_limit_keys])
             begin
               result = yield self
               persist
               result
             rescue StandardError
               @users, @sessions, @verifications, @outbox, @profiles, @alias_reservations,
-                @loaded_alias_reservation_keys = Marshal.load(snapshot)
+                @password_recoveries, @recovery_rate_limits,
+                @loaded_alias_reservation_keys, @loaded_password_recovery_keys,
+                @loaded_recovery_rate_limit_keys = Marshal.load(snapshot)
               raise
             end
           end
@@ -263,7 +306,8 @@ module DungeonCritters
           "SELECT table_name, column_name FROM information_schema.columns " \
           "WHERE table_schema = current_schema() AND table_name IN " \
           "('users', 'email_verifications', 'email_outbox', 'sessions', " \
-          "'public_profiles', 'public_alias_reservations')"
+          "'public_profiles', 'public_alias_reservations', 'password_recoveries', " \
+          "'password_recovery_rate_limits')"
         )
         columns_by_table = rows.each_with_object(Hash.new { |hash, key| hash[key] = [] }) do |row, columns|
           columns[row['table_name']] << row['column_name']
@@ -278,6 +322,8 @@ module DungeonCritters
         @outbox.clear
         @profiles.clear
         @alias_reservations.clear
+        @password_recoveries.clear
+        @recovery_rate_limits.clear
         @connection.exec('SELECT id, email, password_digest, verified_at, created_at FROM users').each do |row|
           @users[row['id']] = User.new(id: row['id'], email: row['email'], password_digest: row['password_digest'],
                                        verified_at: time(row['verified_at']), created_at: time(row['created_at']))
@@ -292,12 +338,14 @@ module DungeonCritters
           @verifications[row['token_digest']] = Verification.new(user_id: row['user_id'],
             token_digest: row['token_digest'], expires_at: time(row['expires_at']), used_at: time(row['used_at']))
         end
-        @connection.exec('SELECT id, email, user_id, token_digest, nonce, expires_at, key_version, sent_at, claimed_at,
-                                 claim_token, attempts, next_attempt_at, terminal_at, created_at FROM email_outbox').each do |row|
+        @connection.exec('SELECT id, email, user_id, token_digest, nonce, expires_at, key_version, purpose, sent_at,
+                                 claimed_at, claim_token, attempts, next_attempt_at, terminal_at, created_at
+                          FROM email_outbox').each do |row|
           @outbox[row['id']] = OutboxMessage.new(id: row['id'], email: row['email'], user_id: row['user_id'],
             token_digest: row['token_digest'], nonce: row['nonce'], expires_at: time(row['expires_at']),
-            key_version: row['key_version'], sent_at: time(row['sent_at']), claimed_at: time(row['claimed_at']),
-            claim_token: row['claim_token'], attempts: row['attempts'].to_i, next_attempt_at: time(row['next_attempt_at']),
+            key_version: row['key_version'], purpose: row['purpose'], sent_at: time(row['sent_at']),
+            claimed_at: time(row['claimed_at']), claim_token: row['claim_token'],
+            attempts: row['attempts'].to_i, next_attempt_at: time(row['next_attempt_at']),
             terminal_at: time(row['terminal_at']), created_at: time(row['created_at']))
         end
         @connection.exec('SELECT user_id, public_alias, alias_normalized, alias_changed_at, created_at FROM public_profiles').each do |row|
@@ -311,7 +359,26 @@ module DungeonCritters
             alias_normalized: row['alias_normalized'], user_id: row['user_id'], released_at: time(row['released_at'])
           )
         end
+        @connection.exec('SELECT token_digest, user_id, expires_at, used_at FROM password_recoveries').each do |row|
+          @password_recoveries[row['token_digest']] = PasswordRecovery.new(
+            user_id: row['user_id'], token_digest: row['token_digest'],
+            expires_at: time(row['expires_at']), used_at: time(row['used_at'])
+          )
+        end
+        @connection.exec(
+          'SELECT scope, key_digest, window_started_at, request_count, blocked_until, backoff_level ' \
+          'FROM password_recovery_rate_limits'
+        ).each do |row|
+          key = [row['scope'], row['key_digest']]
+          @recovery_rate_limits[key] = RecoveryRateLimit.new(
+            scope: row['scope'], key_digest: row['key_digest'], window_started_at: time(row['window_started_at']),
+            request_count: row['request_count'].to_i, blocked_until: time(row['blocked_until']),
+            backoff_level: row['backoff_level'].to_i
+          )
+        end
         @loaded_alias_reservation_keys = @alias_reservations.keys
+        @loaded_password_recovery_keys = @password_recoveries.keys
+        @loaded_recovery_rate_limit_keys = @recovery_rate_limits.keys
       end
 
       def persist
@@ -320,6 +387,15 @@ module DungeonCritters
           @connection.exec_params(
             'DELETE FROM public_alias_reservations WHERE alias_normalized = $1',
             [alias_normalized]
+          )
+        end
+        (@loaded_password_recovery_keys - @password_recoveries.keys).each do |token_digest|
+          @connection.exec_params('DELETE FROM password_recoveries WHERE token_digest = $1', [token_digest])
+        end
+        (@loaded_recovery_rate_limit_keys - @recovery_rate_limits.keys).each do |scope, key_digest|
+          @connection.exec_params(
+            'DELETE FROM password_recovery_rate_limits WHERE scope = $1 AND key_digest = $2',
+            [scope, key_digest]
           )
         end
         @users.each_value do |user|
@@ -347,14 +423,14 @@ module DungeonCritters
         end
         @outbox.each_value do |message|
           @connection.exec_params(
-            'INSERT INTO email_outbox (id, email, user_id, token_digest, nonce, expires_at, key_version, sent_at,
-             claimed_at, claim_token, attempts, next_attempt_at, terminal_at, created_at)
-             VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11,$12,$13,$14)
-             ON CONFLICT (id) DO UPDATE SET sent_at=$8, claimed_at=$9, claim_token=$10, attempts=$11,
-             next_attempt_at=$12, terminal_at=$13',
+            'INSERT INTO email_outbox (id, email, user_id, token_digest, nonce, expires_at, key_version, purpose,
+             sent_at, claimed_at, claim_token, attempts, next_attempt_at, terminal_at, created_at)
+             VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11,$12,$13,$14,$15)
+             ON CONFLICT (id) DO UPDATE SET sent_at=$9, claimed_at=$10, claim_token=$11, attempts=$12,
+             next_attempt_at=$13, terminal_at=$14',
             [message.id, message.email, message.user_id, message.token_digest, message.nonce, message.expires_at,
-             message.key_version, message.sent_at, message.claimed_at, message.claim_token, message.attempts,
-             message.next_attempt_at, message.terminal_at, message.created_at]
+             message.key_version, message.purpose || 'verification', message.sent_at, message.claimed_at,
+             message.claim_token, message.attempts, message.next_attempt_at, message.terminal_at, message.created_at]
           )
         end
         @profiles.each_value do |profile|
@@ -374,7 +450,27 @@ module DungeonCritters
             [reservation.alias_normalized, reservation.user_id, reservation.released_at]
           )
         end
+        @password_recoveries.each_value do |recovery|
+          @connection.exec_params(
+            'INSERT INTO password_recoveries (token_digest, user_id, expires_at, used_at) VALUES ($1,$2,$3,$4)
+             ON CONFLICT (token_digest) DO UPDATE SET used_at=$4',
+            [recovery.token_digest, recovery.user_id, recovery.expires_at, recovery.used_at]
+          )
+        end
+        @recovery_rate_limits.each_value do |limit|
+          @connection.exec_params(
+            'INSERT INTO password_recovery_rate_limits
+             (scope, key_digest, window_started_at, request_count, blocked_until, backoff_level)
+             VALUES ($1,$2,$3,$4,$5,$6)
+             ON CONFLICT (scope, key_digest) DO UPDATE SET window_started_at=$3, request_count=$4,
+             blocked_until=$5, backoff_level=$6',
+            [limit.scope, limit.key_digest, limit.window_started_at, limit.request_count,
+             limit.blocked_until, limit.backoff_level]
+          )
+        end
         @loaded_alias_reservation_keys = @alias_reservations.keys
+        @loaded_password_recovery_keys = @password_recoveries.keys
+        @loaded_recovery_rate_limit_keys = @recovery_rate_limits.keys
       end
 
       def time(value)
@@ -409,6 +505,22 @@ module DungeonCritters
         Resend::Emails.send(payload)
       end
 
+      def send_password_recovery(email:, token:)
+        validate_configuration!
+
+        payload = {
+          from: @from,
+          to: [email],
+          subject: 'Reset your Dungeon Critters password',
+          html: "<p><a href=\"#{password_recovery_url(token)}\">Reset password</a></p>"
+        }
+        return @client.call(payload) if @client
+
+        require 'resend'
+        Resend.api_key = @api_key
+        Resend::Emails.send(payload)
+      end
+
       def validate_configuration!
         return if @client
         raise ConfigurationError, 'Resend is not configured' if @api_key.to_s.empty? || @from.to_s.empty?
@@ -418,6 +530,10 @@ module DungeonCritters
 
       def verification_url(token)
         "#{@public_api_base}/v1/accounts/verify-email#token=#{URI.encode_www_form_component(token)}"
+      end
+
+      def password_recovery_url(token)
+        "#{@public_api_base}/v1/accounts/password-recovery#token=#{URI.encode_www_form_component(token)}"
       end
 
       def validated_public_api_base
@@ -452,11 +568,19 @@ module DungeonCritters
           break unless message
 
           begin
-            token = @verification_tokens.issue(
-              user_id: message.user_id, nonce: message.nonce, expires_at: message.expires_at,
-              key_version: message.key_version
-            )
-            @mailer.send_verification(email: message.email, token: token)
+            if message.purpose == 'password_recovery'
+              token = @verification_tokens.issue_password_recovery(
+                user_id: message.user_id, nonce: message.nonce, expires_at: message.expires_at,
+                key_version: message.key_version
+              )
+              @mailer.send_password_recovery(email: message.email, token: token)
+            else
+              token = @verification_tokens.issue(
+                user_id: message.user_id, nonce: message.nonce, expires_at: message.expires_at,
+                key_version: message.key_version
+              )
+              @mailer.send_verification(email: message.email, token: token)
+            end
           rescue StandardError
             handle_failure(message, on_failure)
             raise
@@ -658,24 +782,17 @@ module DungeonCritters
           user = User.new(id: SecureRandom.uuid, email: email, password_digest: @hasher.digest(password),
                           verified_at: nil, created_at: now)
           @store.users[user.id] = user
-          nonce = SecureRandom.hex(16)
-          key_version = @verification_tokens.current_version
-          token = @verification_tokens.issue(
-            user_id: user.id, nonce: nonce, expires_at: now + VERIFICATION_TTL, key_version: key_version
-          )
-          digest = TokenCodec.digest(token)
-          @store.verifications[digest] = Verification.new(
-            user_id: user.id, token_digest: digest, expires_at: now + VERIFICATION_TTL, used_at: nil
-          )
-          id = SecureRandom.uuid
-          @store.outbox[id] = OutboxMessage.new(
-            id: id, email: user.email, user_id: user.id, token_digest: digest, nonce: nonce,
-            expires_at: now + VERIFICATION_TTL, key_version: key_version,
-            sent_at: nil, claimed_at: nil, claim_token: nil, attempts: 0, next_attempt_at: nil, terminal_at: nil,
-            created_at: now
-          )
+          enqueue_verification(user, now)
         end
         { 'registration_received' => true }
+      end
+
+      def resend_verification(user_id:)
+        @store.transaction do
+          user = @store.users.fetch(user_id)
+          enqueue_verification(user, @clock.call) unless user.verified_at
+        end
+        { 'verification_requested' => true }
       end
 
       def verify_email(token:)
@@ -694,7 +811,110 @@ module DungeonCritters
         { 'verified' => true }
       end
 
+      def request_password_recovery(email:, ip_address:)
+        email = normalize_email(email)
+        raise ValidationError, 'invalid email' unless email.match?(EMAIL)
+
+        @store.transaction do
+          now = @clock.call
+          @store.password_recoveries.delete_if { |_digest, recovery| recovery.expires_at <= now }
+          @store.recovery_rate_limits.delete_if do |_key, rate_limit|
+            (!rate_limit.blocked_until || rate_limit.blocked_until <= now) &&
+              rate_limit.window_started_at + RECOVERY_RATE_LIMIT_WINDOW <= now
+          end
+          account_key = @verification_tokens.fingerprint("account:#{email}")
+          ip = ip_address.to_s.empty? ? 'unknown' : ip_address
+          ip_key = @verification_tokens.fingerprint("ip:#{ip}")
+          account_allowed = consume_recovery_limit(
+            scope: 'account', key_digest: account_key, limit: RECOVERY_ACCOUNT_LIMIT, now: now
+          )
+          ip_allowed = consume_recovery_limit(
+            scope: 'ip', key_digest: ip_key, limit: RECOVERY_IP_LIMIT, now: now
+          )
+
+          if account_allowed && ip_allowed
+            user = @store.users.values.find { |candidate| candidate.email == email && candidate.verified_at }
+            enqueue_password_recovery(user, now) if user
+          end
+        end
+        { 'recovery_requested' => true }
+      end
+
       private
+
+      def enqueue_verification(user, now)
+        nonce = SecureRandom.hex(16)
+        key_version = @verification_tokens.current_version
+        token = @verification_tokens.issue(
+          user_id: user.id, nonce: nonce, expires_at: now + VERIFICATION_TTL, key_version: key_version
+        )
+        digest = TokenCodec.digest(token)
+        @store.verifications[digest] = Verification.new(
+          user_id: user.id, token_digest: digest, expires_at: now + VERIFICATION_TTL, used_at: nil
+        )
+        id = SecureRandom.uuid
+        @store.outbox[id] = OutboxMessage.new(
+          id: id, email: user.email, user_id: user.id, token_digest: digest, nonce: nonce,
+          expires_at: now + VERIFICATION_TTL, key_version: key_version, purpose: 'verification',
+          sent_at: nil, claimed_at: nil, claim_token: nil, attempts: 0, next_attempt_at: nil, terminal_at: nil,
+          created_at: now
+        )
+      end
+
+      def consume_recovery_limit(scope:, key_digest:, limit:, now:)
+        key = [scope, key_digest]
+        rate_limit = @store.recovery_rate_limits[key]
+        if !rate_limit || ((!rate_limit.blocked_until || rate_limit.blocked_until <= now) &&
+                           rate_limit.window_started_at + RECOVERY_RATE_LIMIT_WINDOW <= now)
+          rate_limit = RecoveryRateLimit.new(
+            scope: scope, key_digest: key_digest, window_started_at: now,
+            request_count: 0, blocked_until: nil, backoff_level: 0
+          )
+          @store.recovery_rate_limits[key] = rate_limit
+        end
+
+        if rate_limit.blocked_until && rate_limit.blocked_until > now
+          schedule_recovery_backoff(rate_limit, now)
+          return false
+        end
+        if rate_limit.request_count >= limit
+          schedule_recovery_backoff(rate_limit, now)
+          return false
+        end
+
+        rate_limit.request_count += 1
+        true
+      end
+
+      def schedule_recovery_backoff(rate_limit, now)
+        exponent = [rate_limit.backoff_level, 12].min
+        delay = [RECOVERY_BACKOFF_BASE * (2**exponent), RECOVERY_BACKOFF_MAX].min
+        rate_limit.blocked_until = now + delay
+        rate_limit.backoff_level = [rate_limit.backoff_level + 1, 13].min
+      end
+
+      def enqueue_password_recovery(user, now)
+        @store.password_recoveries.each_value do |recovery|
+          recovery.used_at = now if recovery.user_id == user.id && recovery.used_at.nil?
+        end
+        nonce = SecureRandom.hex(16)
+        key_version = @verification_tokens.current_version
+        expires_at = now + PASSWORD_RECOVERY_TTL
+        token = @verification_tokens.issue_password_recovery(
+          user_id: user.id, nonce: nonce, expires_at: expires_at, key_version: key_version
+        )
+        digest = TokenCodec.digest(token)
+        @store.password_recoveries[digest] = PasswordRecovery.new(
+          user_id: user.id, token_digest: digest, expires_at: expires_at, used_at: nil
+        )
+        id = SecureRandom.uuid
+        @store.outbox[id] = OutboxMessage.new(
+          id: id, email: user.email, user_id: user.id, token_digest: digest, nonce: nonce,
+          expires_at: expires_at, key_version: key_version, purpose: 'password_recovery',
+          sent_at: nil, claimed_at: nil, claim_token: nil, attempts: 0, next_attempt_at: nil, terminal_at: nil,
+          created_at: now
+        )
+      end
 
       def normalize_email(email)
         raise ValidationError, 'invalid email' unless email.is_a?(String)
@@ -717,7 +937,7 @@ module DungeonCritters
       def current(user_id:)
         @store.read do
           profile = @store.profiles[user_id]
-          profile && public_profile(profile)
+          profile ? public_profile(profile) : { 'alias' => nil }
         end
       end
 
@@ -809,7 +1029,7 @@ module DungeonCritters
           user = @store.users.values.find { |candidate| candidate.email == email.to_s.strip.downcase }
           password_digest = user ? user.password_digest : @hasher.dummy_digest
           password_valid = @hasher.verify(password, password_digest)
-          unless user && user.verified_at && password_valid
+          unless user && password_valid
             raise AuthenticationError, 'invalid credentials'
           end
 
@@ -834,9 +1054,34 @@ module DungeonCritters
         end
       end
 
-      def current(access_token:)
+      def complete_password_recovery(token:, password:)
+        raise ValidationError, 'invalid recovery token' unless token.is_a?(String) && token.length >= 20
+        raise ValidationError, 'invalid password' unless password.is_a?(String) && password.length >= 12
+
+        password_digest = @hasher.digest(password)
+        @store.transaction do
+          recovery = @store.password_recoveries[TokenCodec.digest(token)]
+          unless recovery && recovery.used_at.nil? && recovery.expires_at > @clock.call
+            raise AuthenticationError, 'invalid recovery token'
+          end
+
+          user = @store.users.fetch(recovery.user_id)
+          now = @clock.call
+          user.password_digest = password_digest
+          recovery.used_at = now
+          @store.sessions.each_value do |session|
+            session.revoked_at = now if session.user_id == user.id && session.revoked_at.nil?
+          end
+          issue(user)
+        end
+      end
+
+      def current(access_token:, require_verified: true)
         @store.transaction do
           session = find_active(access_token, :access)
+          user = @store.users.fetch(session.user_id)
+          raise EmailVerificationRequired, 'email verification required' if require_verified && !user.verified_at
+
           { 'user_id' => session.user_id, 'expires_at' => session.access_expires_at.iso8601 }
         end
       end
@@ -904,12 +1149,15 @@ module DungeonCritters
         request_id = SecureRandom.uuid
         response = route(env['REQUEST_METHOD'], env['PATH_INFO'].to_s, parse_body(env), env)
         return verification_page(request_id) if response['verification_required']
+        return password_recovery_page(request_id) if response['password_recovery_required']
 
         json(200, response, request_id)
       rescue ValidationError
         problem(400, 'invalid_request', request_id)
       rescue ConflictError
         problem(409, 'account_unavailable', request_id)
+      rescue EmailVerificationRequired
+        problem(403, 'email_verification_required', request_id)
       rescue AuthenticationError
         problem(401, 'authentication_failed', request_id)
       rescue ConfigurationError
@@ -933,8 +1181,16 @@ module DungeonCritters
           @accounts.register(email: body.fetch('email'), password: body.fetch('password'))
         when ['POST', '/v1/accounts/verify-email']
           @accounts.verify_email(token: body.fetch('token'))
+        when ['POST', '/v1/accounts/resend-verification']
+          @accounts.resend_verification(user_id: authenticated_user(env, require_verified: false))
         when ['GET', '/v1/accounts/verify-email']
           { 'verification_required' => true }
+        when ['POST', '/v1/accounts/password-recovery']
+          @accounts.request_password_recovery(email: body.fetch('email'), ip_address: env['REMOTE_ADDR'])
+        when ['POST', '/v1/accounts/password-recovery/complete']
+          @sessions.complete_password_recovery(token: body.fetch('token'), password: body.fetch('password'))
+        when ['GET', '/v1/accounts/password-recovery']
+          { 'password_recovery_required' => true }
         when ['POST', '/v1/sessions']
           @sessions.login(email: body.fetch('email'), password: body.fetch('password'))
         when ['POST', '/v1/sessions/refresh']
@@ -942,7 +1198,7 @@ module DungeonCritters
         when ['DELETE', '/v1/sessions/current']
           @sessions.revoke(token: token(env, body, 'refresh_token'), kind: token_kind(env))
         when ['GET', '/v1/sessions/current']
-          @sessions.current(access_token: token(env, body, 'access_token'))
+          @sessions.current(access_token: token(env, body, 'access_token'), require_verified: false)
         when ['GET', '/v1/profile']
           @profiles.current(user_id: authenticated_user(env))
         when ['PUT', '/v1/profile']
@@ -963,12 +1219,12 @@ module DungeonCritters
         env['HTTP_AUTHORIZATION'].to_s.start_with?('Bearer ') ? :access : :refresh
       end
 
-      def authenticated_user(env)
+      def authenticated_user(env, require_verified: true)
         authorization = env['HTTP_AUTHORIZATION'].to_s
         access_token = authorization.delete_prefix('Bearer ').strip
         raise AuthenticationError, 'authentication required' if access_token.empty?
 
-        @sessions.current(access_token: access_token).fetch('user_id')
+        @sessions.current(access_token: access_token, require_verified: require_verified).fetch('user_id')
       end
 
       def parse_body(env)
@@ -1016,6 +1272,49 @@ module DungeonCritters
               body: JSON.stringify({ token })
             });
             document.getElementById('result').textContent = response.ok ? 'Email verified.' : 'Verification failed.';
+          });
+          </script>
+          </body></html>
+        HTML
+        [
+          200,
+          {
+            'Content-Type' => 'text/html; charset=utf-8',
+            'Cache-Control' => 'no-store',
+            'Referrer-Policy' => 'no-referrer',
+            'X-Request-Id' => request_id
+          },
+          [html]
+        ]
+      end
+
+      def password_recovery_page(request_id)
+        html = <<~HTML
+          <!doctype html>
+          <html><body>
+          <h1>Reset your Dungeon Critters password</h1>
+          <label for="password">New password</label>
+          <input id="password" type="password" autocomplete="new-password" minlength="12" required>
+          <button id="reset" type="button">Reset password</button>
+          <p id="result">Enter a new password of at least 12 characters.</p>
+          <script>
+          document.getElementById('reset').addEventListener('click', async () => {
+            const token = window.location.hash.startsWith('#token=') ? decodeURIComponent(window.location.hash.slice(7)) : '';
+            const password = document.getElementById('password').value;
+            if (!token || password.length < 12) {
+              document.getElementById('result').textContent = 'The link or password is invalid.';
+              return;
+            }
+            const response = await fetch('/v1/accounts/password-recovery/complete', {
+              method: 'POST',
+              headers: { 'Content-Type': 'application/json' },
+              body: JSON.stringify({ token, password })
+            });
+            document.getElementById('password').value = '';
+            document.getElementById('result').textContent = response.ok
+              ? 'Password reset. You can now sign in to the game.'
+              : 'Password reset failed. Request a new link and try again.';
+            window.history.replaceState(null, '', window.location.pathname);
           });
           </script>
           </body></html>

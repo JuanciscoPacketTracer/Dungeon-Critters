@@ -26,7 +26,9 @@ cualquiera de ellas.
 
 - `PUT /v1/profile` con `Authorization: Bearer <access-token>` y
   `{"alias":"..."}` crea o cambia el alias elegido por la cuenta.
-- `GET /v1/profile` devuelve únicamente `alias`.
+- `GET /v1/profile` devuelve únicamente `alias`; es `null` cuando una cuenta
+  verificada todavía no lo ha elegido. Las sesiones sin verificar reciben
+  HTTP 403 con `email_verification_required`, sin acceder al perfil.
 
 El servidor no genera un alias desde el correo o el entrenador. El alias
 mostrado se guarda en forma canónica minúscula, después de quitar espacios

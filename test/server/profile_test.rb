@@ -122,6 +122,8 @@ class ProfileTest < Minitest::Test
     store.instance_variable_set(:@outbox, {})
     store.instance_variable_set(:@profiles, {})
     store.instance_variable_set(:@alias_reservations, {})
+    store.instance_variable_set(:@password_recoveries, {})
+    store.instance_variable_set(:@recovery_rate_limits, {})
 
     read_entered = Queue.new
     release_read = Queue.new
@@ -160,7 +162,11 @@ class ProfileTest < Minitest::Test
     store.instance_variable_set(:@outbox, {})
     store.instance_variable_set(:@profiles, {})
     store.instance_variable_set(:@alias_reservations, {})
+    store.instance_variable_set(:@password_recoveries, {})
+    store.instance_variable_set(:@recovery_rate_limits, {})
     store.instance_variable_set(:@loaded_alias_reservation_keys, ['expired'])
+    store.instance_variable_set(:@loaded_password_recovery_keys, [])
+    store.instance_variable_set(:@loaded_recovery_rate_limit_keys, [])
 
     store.send(:persist)
 

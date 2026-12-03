@@ -7,6 +7,7 @@ class ServerProfileMigrationTest < Minitest::Test
   def setup
     @migration = File.read(File.expand_path('../server/db/001_sessions.sql', __dir__))
     @retry_migration = File.read(File.expand_path('../server/db/002_outbox_retry_state.sql', __dir__))
+    @recovery_migration = File.read(File.expand_path('../server/db/003_password_recovery.sql', __dir__))
     @profile_migration = File.read(
       File.expand_path('../server/db/20261120_25_public_profiles.sql', __dir__)
     )
@@ -25,6 +26,7 @@ class ServerProfileMigrationTest < Minitest::Test
     assert_includes @migration, 'token_digest text NOT NULL'
     assert_includes @migration, 'nonce text NOT NULL'
     assert_includes @migration, 'key_version text NOT NULL'
+    assert_includes @migration, "purpose text NOT NULL DEFAULT 'verification'"
     assert_includes @migration, 'attempts integer NOT NULL DEFAULT 0'
     assert_includes @migration, 'next_attempt_at timestamptz'
     assert_includes @migration, 'terminal_at timestamptz'
@@ -45,7 +47,7 @@ class ServerProfileMigrationTest < Minitest::Test
 
   def test_startup_guard_accepts_initial_outbox_columns
     columns = %w[id email user_id token_digest nonce expires_at key_version sent_at claimed_at claim_token attempts
-                  next_attempt_at terminal_at created_at]
+                  purpose next_attempt_at terminal_at created_at]
 
     assert_nil DungeonCritters::Server::PostgresStore.validate_outbox_columns(columns)
   end
@@ -94,14 +96,24 @@ class ServerProfileMigrationTest < Minitest::Test
     assert_equal %w[
       001_sessions.sql
       002_outbox_retry_state.sql
+      003_password_recovery.sql
       20261119_34_cloud_save_versions.sql
       20261120_25_public_profiles.sql
     ], migration_names
     assert_operator migration_names.index('001_sessions.sql'), :<,
                      migration_names.index('002_outbox_retry_state.sql')
     assert_operator migration_names.index('002_outbox_retry_state.sql'), :<,
+                     migration_names.index('003_password_recovery.sql')
+    assert_operator migration_names.index('003_password_recovery.sql'), :<,
                      migration_names.index('20261119_34_cloud_save_versions.sql')
     assert_operator migration_names.index('20261119_34_cloud_save_versions.sql'), :<,
                      migration_names.index('20261120_25_public_profiles.sql')
+  end
+
+  def test_recovery_migration_adds_one_use_tokens_and_hashed_rate_limits
+    assert_includes @recovery_migration, 'CREATE TABLE IF NOT EXISTS password_recoveries'
+    assert_includes @recovery_migration, 'CREATE TABLE IF NOT EXISTS password_recovery_rate_limits'
+    assert_includes @recovery_migration, 'CHECK (scope IN (\'account\', \'ip\'))'
+    assert_includes @recovery_migration, "ADD COLUMN IF NOT EXISTS purpose text NOT NULL DEFAULT 'verification'"
   end
 end

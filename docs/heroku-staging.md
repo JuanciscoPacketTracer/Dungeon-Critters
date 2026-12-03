@@ -1,7 +1,7 @@
 # Heroku staging
 
 This deployment runs the API and the outbox worker as separate Heroku
-processes. It expects the four SQL migrations to be applied to the target
+processes. It expects the five SQL migrations to be applied to the target
 PostgreSQL database before either process handles real traffic.
 
 ## Build and processes
@@ -68,40 +68,51 @@ the Heroku dashboard; never paste them into repository files.
 
 ## Migration order and transaction safety
 
-The four migration files were reviewed for PostgreSQL transaction
+The five migration files were reviewed for PostgreSQL transaction
 compatibility. They contain `CREATE TABLE`, `CREATE INDEX`, `ALTER TABLE`, and
 one idempotent `DO` block; they do not contain top-level transaction control
 statements, `CREATE INDEX CONCURRENTLY`, `VACUUM`, or another operation that
 must run outside a transaction. The `BEGIN` inside the `DO` block is PL/pgSQL
-block syntax, not a transaction boundary. They can therefore be applied as
-one transaction.
+block syntax, not a transaction boundary. The password-recovery migration
+uses only transactional `ALTER TABLE` and `CREATE TABLE` statements.
 
-Run this single command from a trusted machine with the target
-`DATABASE_URL`. `--single-transaction` wraps all four `-f` inputs in one
+Run this single command only after deployment/migration authorization, from
+a trusted machine with the target
+`DATABASE_URL`. `--single-transaction` wraps all five `-f` inputs in one
 transaction, and `ON_ERROR_STOP=1` makes the first SQL error roll back the
 whole batch instead of leaving later migrations unapplied:
 
 ```powershell
-$env:DATABASE_URL = '<DATABASE_URL>'
-psql $env:DATABASE_URL --single-transaction --set=ON_ERROR_STOP=1 `
-  -f server/db/001_sessions.sql `
-  -f server/db/002_outbox_retry_state.sql `
-  -f server/db/20261119_34_cloud_save_versions.sql `
-  -f server/db/20261120_25_public_profiles.sql
+if ([string]::IsNullOrWhiteSpace($env:DATABASE_URL)) {
+  throw 'Set the staging DATABASE_URL privately before continuing.'
+}
+& 'C:\Program Files\PostgreSQL\17\bin\psql.exe' $env:DATABASE_URL `
+  --single-transaction --set=ON_ERROR_STOP=1 `
+  -f server\db\001_sessions.sql `
+  -f server\db\002_outbox_retry_state.sql `
+  -f server\db\003_password_recovery.sql `
+  -f server\db\20261119_34_cloud_save_versions.sql `
+  -f server\db\20261120_25_public_profiles.sql
+if ($LASTEXITCODE -ne 0) {
+  throw 'Migration batch failed. Do not continue the deployment.'
+}
 ```
 
 The order is required because later migrations depend on earlier session,
-outbox, save-version, and public-profile structures. A successful command
-commits all four together; a failed command must be treated as a blocked
+outbox, recovery, save-version, and public-profile structures. A successful command
+commits all five together; a failed command must be treated as a blocked
 deployment and investigated before retrying. Do not rerun the files
 individually as a workaround.
 
-Transaction evidence: using the Node `pg` client against disposable
-PostgreSQL, all four migrations were executed inside one transaction, then a
-separate SQL error was induced and `ROLLBACK` left zero tables. This verifies
-rollback after an induced SQL error, not failure inside a migration, and does
-not verify the `psql` binary. The documented `psql` procedure should still be
-validated with the target client before staging deployment.
+Transaction evidence, 2 December 2026: the five-file batch was executed with
+native `psql` 17.12 against fresh disposable local PostgreSQL 17.12. Adding
+`-c 'SELECT 1/0;'` after the five inputs produced the expected SQL error
+(exit 1 for this `-c` invocation); a separate query found zero public tables.
+The successful batch created all ten expected tables, and replaying the
+complete batch succeeded. This verifies rollback after an induced SQL error,
+not failure inside a particular migration or against hosted staging data.
+The account integration suite also applied the five files with Ruby `pg`
+and exercised the real Rack account/recovery API.
 
 ## Local checks before staging
 
@@ -142,3 +153,128 @@ test a failure inside a migration.
 
 The upload smoke test must use a synthetic account, token, and trainer payload
 from the test fixtures or catalog. It must not use a real save or secret.
+
+## Prepared staging update and authorization
+
+On 3 December 2026 the user authorized committing/pushing reviewed Hito 1
+changes and migrations/deployment exclusively to staging. This supersedes
+the earlier review/preparation-only authorization. It does not authorize
+using production, discarding unrelated changes, or bypassing backup and
+target-identification gates.
+
+Read-only observations on 2 December 2026:
+
+- The latest GitHub-recorded deployment for `dungeon-critters-service` is
+  `7990120370`, SHA `533e91ac615835519c010db29780b358319a085f`, with recorded
+  status `success` on 23 November. The active Heroku release/configuration was
+  not independently retrieved.
+- HTTPS GET of the verification page returned 200; GET of the recovery page
+  returned 400. Recovery is therefore not currently usable through that page.
+- No Heroku CLI was found locally. The GitHub workflow list contains
+  PostgreSQL checks and Pages deployment, but no API deployment workflow.
+  The actual publication method still needs to be confirmed; a commit/push
+  must not be assumed authorized.
+
+Before applying an update, confirm that the database is exclusively staging,
+obtain separate migration/deployment authorization, and prepare its backup
+and rollback procedure. Pause both web and worker while applying the
+five-file transaction and replacing both processes with the same reviewed
+code. Resume only with matching code/schema and the required production-mode
+configuration. The previous worker does not understand recovery outbox
+purposes: do not roll it back while recovery messages remain pending without
+a reviewed queue-preservation plan.
+
+For the manual mail check, inspect Resend **Domains** and confirm the sender
+domain is **Verified**; do not share Config Var values, API keys, mail bodies,
+or account credentials. If the sender is `onboarding@resend.dev`, Resend
+[restricts recipients](https://resend.com/docs/knowledge-base/403-error-resend-dev-domain)
+to the email associated with the Resend account. Other recipients require a
+verified own domain and a sender on that domain.
+
+After the approved update, use a controlled test account for:
+
+1. Registration, delivery and consumption of the verification link.
+2. Restricted login, resend and verification check before profile access.
+3. Alias creation, logout, relaunch and protected-session renewal.
+4. Recovery email, link consumption, rejection of old sessions and login
+   with the replacement password.
+5. Title/pause navigation with the new verification options.
+
+DPAPI under another Windows user remains unverified because no second test
+user is available. The different-entropy check does not satisfy that case.
+The Hito 1 completion gate remains open.
+
+## Heroku, Supabase and Resend: current staging configuration
+
+The original [operation plan](operacion-prueba-gratuita.md) describes Render.
+The existing staging app is hosted on Heroku, uses Supabase only as PostgreSQL,
+and sends mail through Resend HTTPS. This records the observed staging
+configuration; it does not change the approved production architecture.
+
+On 3 December 2026 the user reported GitHub publication from `main` with
+automatic deployments disabled. The Heroku Deploy panel also exposed
+`Enable Automatic Deploys`, consistent with that setting. Publishing code
+and deploying it are therefore separate actions; keep automatic deployments
+disabled throughout the migration.
+
+The user reported these Config Var names, without sharing their values:
+
+| Variable | Consumer and purpose | Handling |
+| --- | --- | --- |
+| `DATABASE_URL` | API and worker; Supabase PostgreSQL connection | Secret; verify the project and staging-only use privately |
+| `RACK_ENV` | API and worker; must be `production` on Heroku | Non-secret; enables production validation |
+| `PUBLIC_API_URL` | Worker; origin used in email links | HTTPS staging origin, not the database URL |
+| `RESEND_API_KEY` | Worker; Resend HTTPS authorization | Secret; never copy to game scripts or logs |
+| `RESEND_FROM_EMAIL` | Worker; authorized sender | Currently the Resend testing sender `onboarding@resend.dev` |
+| `VERIFICATION_TOKEN_SECRETS` | API and worker; versioned HMAC keys | Secret; preserve existing keys during this release |
+| `VERIFICATION_TOKEN_KEY_VERSION` | API and worker; active HMAC key | Must name a key present in the secret map |
+| `SAVE_REFERENCE_CATALOG_JSON` | API; accepted trainer/save reference catalog | Do not replace with an empty/example catalog |
+| `CLOUD_STATE_CATALOG_JSON` | No consumer in this reviewed backend | Existing configuration; preserve unchanged, do not assume it enables full-state restore |
+
+Presence is user-reported, not proof that values, scope or permissions are
+correct. No Config Vars were revealed or changed during this review.
+The client uses separate local `DUNGEON_CRITTERS_API_URL` and
+`DUNGEON_CRITTERS_CA_FILE` variables; it must never receive server secrets.
+
+### Supabase verification and backup gate
+
+A read-only query through the configured Supabase connector returned the
+eight existing public tables: `users`, `sessions`, `email_verifications`,
+`email_outbox`, `public_profiles`, `public_alias_reservations`, `cloud_slots`,
+and `save_versions`. Recovery tables were absent. This is compatible with
+the old schema, but table names alone do not prove that the connector and
+Heroku `DATABASE_URL` target the same project.
+
+Before any remote write:
+
+1. Privately match the project reference in the Heroku connection username/host
+   with the intended Supabase project. Confirm it is not shared with production.
+2. Record the current Heroku release/SHA and web/worker quantities without
+   changing dyno plans or creating paid resources.
+3. Use a protected connection environment and an encrypted location outside
+   the repository for [the export script](../scripts/operations/export-database.sh).
+   Do not paste the connection string into chat or a command transcript.
+4. Verify the dump with `pg_restore --list` and rehearse restoring it into an
+   empty isolated local database. A file listing alone is not a restore test.
+5. Only then pause both processes and execute the reviewed five-file batch.
+
+No hosted migration or deployment has been executed by this preflight.
+Local headless revalidation on 3 December: **219 tests, 1217 assertions,
+0 failures, 0 errors, 24 skips**. PostgreSQL integration and TLS fixtures were
+not configured for this repeat run; the earlier isolated-database evidence
+is recorded in [the account client documentation](online-auth-client.md).
+
+### Free mail testing without a domain
+
+The user has no own domain and does not want to buy one. Resend's
+`onboarding@resend.dev` sender can test delivery only to the address associated
+with the Resend account. No domain registration, DNS changes, API-key creation
+or sender change is required for that limited test. This does not satisfy
+delivery to arbitrary testers or the verified-domain prerequisite of #23.
+
+The existing Resend email detail showed `Sent`, `Delivered`, and `Clicked`
+for an earlier verification message. A click event is not evidence that the
+API consumed the token, and an old link must not be reused to validate this
+release. After staging is updated, the user must open a fresh test link and
+confirm login/verification in the game. Do not copy email bodies or link
+tokens into documentation.

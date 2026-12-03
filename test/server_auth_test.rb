@@ -26,6 +26,10 @@ class ServerAuthTest < Minitest::Test
     def send_verification(email:, token:)
       messages << { email: email, token: token }
     end
+
+    def send_password_recovery(email:, token:)
+      messages << { email: email, token: token, purpose: 'password_recovery' }
+    end
   end
 
   def setup
@@ -52,12 +56,26 @@ class ServerAuthTest < Minitest::Test
     result
   end
 
-  def test_unverified_account_cannot_login
+  def test_unverified_account_has_a_restricted_session_until_verification
     register_account(email: 'Player@Example.com', password: 'a secure password')
-    assert_raises(DungeonCritters::Server::AuthenticationError) do
-      @sessions.login(email: 'player@example.com', password: 'a secure password')
-    end
+    session = @sessions.login(email: 'player@example.com', password: 'a secure password')
+    app = DungeonCritters::Server::App.new(account_service: @accounts, session_service: @sessions)
+    request = Rack::MockRequest.new(app)
+    headers = { 'HTTP_AUTHORIZATION' => "Bearer #{session.fetch('access_token')}" }
 
+    profile = request.get('/v1/profile', headers)
+    assert_equal 403, profile.status
+    assert_equal 'email_verification_required', JSON.parse(profile.body).fetch('code')
+    assert_raises(DungeonCritters::Server::AuthenticationError) do
+      @sessions.current(access_token: session.fetch('access_token'))
+    end
+    resend = request.post('/v1/accounts/resend-verification', headers)
+    assert_equal 200, resend.status
+    @dispatcher.deliver_pending
+    @accounts.verify_email(token: @mailer.messages.last[:token])
+
+    assert_equal 200, request.get('/v1/profile', headers).status
+    refute_empty @sessions.current(access_token: session.fetch('access_token')).fetch('user_id')
   end
 
   def test_unknown_account_verifies_against_dummy_digest
@@ -67,10 +85,123 @@ class ServerAuthTest < Minitest::Test
     assert_includes @hasher.digests, @hasher.dummy_digest
   end
 
+  def test_argon2_work_is_serialized_across_hasher_instances
+    mutex = Mutex.new
+    active = 0
+    maximum = 0
+    native_hash = lambda do
+      mutex.synchronize do
+        active += 1
+        maximum = [maximum, active].max
+      end
+      sleep 0.01
+      mutex.synchronize { active -= 1 }
+      'synthetic-digest'
+    end
+    password_class = Class.new do
+      define_singleton_method(:create) { |_password, **| native_hash.call }
+      define_method(:initialize) { |_digest| }
+      define_method(:is_password?) { |_password| native_hash.call; true }
+    end
+    implementation = Module.new
+    implementation.const_set(:Password, password_class)
+    hashers = Array.new(2) { DungeonCritters::Server::PasswordHasher.new(implementation) }
+    start = Queue.new
+    threads = Array.new(8) do |index|
+      Thread.new do
+        start.pop
+        hasher = hashers[index % hashers.length]
+        digest = hasher.digest('synthetic-password')
+        hasher.verify('synthetic-password', digest)
+      end
+    end
+    threads.length.times { start << true }
+    Timeout.timeout(3) { threads.each(&:value) }
+
+    assert_equal 1, maximum
+  ensure
+    threads&.each { |thread| thread.join(3) }
+  end
+
   def test_verification_enables_login
     register_account(email: 'player@example.com', password: 'a secure password')
     @accounts.verify_email(token: @mailer.messages.first[:token])
     refute_empty @sessions.login(email: 'player@example.com', password: 'a secure password')['refresh_token']
+  end
+
+  def test_verification_link_expires_after_thirty_minutes
+    register_account(email: 'player@example.test', password: 'a secure password')
+    @now += 30 * 60
+
+    assert_raises(DungeonCritters::Server::AuthenticationError) do
+      @accounts.verify_email(token: @mailer.messages.first[:token])
+    end
+    assert_nil @store.users.values.first.verified_at
+  end
+
+  def test_recovery_request_is_indistinguishable_for_existing_and_missing_accounts
+    register_account(email: 'player@example.com', password: 'a secure password')
+    @accounts.verify_email(token: @mailer.messages.first[:token])
+    app = DungeonCritters::Server::App.new(account_service: @accounts, session_service: @sessions)
+
+    existing = post_recovery(app, email: 'player@example.com', ip: '192.0.2.10')
+    missing = post_recovery(app, email: 'missing@example.com', ip: '192.0.2.10')
+
+    assert_equal 200, existing.status
+    assert_equal existing.body, missing.body
+    assert_equal({ 'recovery_requested' => true }, JSON.parse(existing.body))
+    assert_equal 1, @store.outbox.values.count { |message| message.purpose == 'password_recovery' }
+  end
+
+  def test_recovery_rate_limits_are_three_per_account_and_back_off_exponentially
+    register_account(email: 'player@example.com', password: 'a secure password')
+    @accounts.verify_email(token: @mailer.messages.first[:token])
+    3.times do
+      assert_equal({ 'recovery_requested' => true },
+                   @accounts.request_password_recovery(email: 'player@example.com', ip_address: '192.0.2.10'))
+    end
+
+    @accounts.request_password_recovery(email: 'player@example.com', ip_address: '192.0.2.10')
+    account_key = @verification_tokens.fingerprint('account:player@example.com')
+    limit = @store.recovery_rate_limits.fetch(['account', account_key])
+    assert_equal 3, limit.request_count
+    assert_equal @now + 60, limit.blocked_until
+
+    @accounts.request_password_recovery(email: 'player@example.com', ip_address: '192.0.2.10')
+    assert_equal @now + 120, limit.blocked_until
+    12.times do
+      @accounts.request_password_recovery(email: 'player@example.com', ip_address: '192.0.2.10')
+    end
+    assert_equal @now + DungeonCritters::Server::RECOVERY_BACKOFF_MAX, limit.blocked_until
+  end
+
+  def test_recovery_ip_limit_is_twenty_per_hour
+    20.times do |index|
+      @accounts.request_password_recovery(
+        email: "missing-#{index}@example.com", ip_address: '192.0.2.20'
+      )
+    end
+    @accounts.request_password_recovery(email: 'missing-20@example.com', ip_address: '192.0.2.20')
+
+    ip_key = @verification_tokens.fingerprint('ip:192.0.2.20')
+    limit = @store.recovery_rate_limits.fetch(['ip', ip_key])
+    assert_equal 20, limit.request_count
+    assert_equal @now + 60, limit.blocked_until
+  end
+
+  def test_expired_recovery_window_allows_a_new_request
+    3.times do
+      @accounts.request_password_recovery(email: 'missing@example.com', ip_address: '192.0.2.30')
+    end
+    @now += DungeonCritters::Server::RECOVERY_RATE_LIMIT_WINDOW
+
+    @accounts.request_password_recovery(email: 'missing@example.com', ip_address: '192.0.2.30')
+
+    account_key = @verification_tokens.fingerprint('account:missing@example.com')
+    limit = @store.recovery_rate_limits.fetch(['account', account_key])
+    assert_equal 1, limit.request_count
+    assert_nil limit.blocked_until
+    assert_equal 0, limit.backoff_level
   end
 
   def test_duplicate_registration_has_uniform_response
@@ -93,6 +224,18 @@ class ServerAuthTest < Minitest::Test
 
     assert_equal old.issue(**attributes), rotated.issue(**attributes, key_version: 'v1')
     refute_equal old.issue(**attributes), rotated.issue(**attributes, key_version: 'v2')
+  end
+
+  def test_recovery_rate_limit_fingerprints_survive_active_token_key_rotation
+    old = DungeonCritters::Server::VerificationTokenCodec.new(
+      secrets: { 'v1' => 'old-secret' }, current_version: 'v1'
+    )
+    rotated = DungeonCritters::Server::VerificationTokenCodec.new(
+      secrets: { 'v1' => 'old-secret', 'v2' => 'new-secret' }, current_version: 'v2'
+    )
+
+    assert_equal old.fingerprint('account:player@example.com'),
+                 rotated.fingerprint('account:player@example.com')
   end
 
   def test_verification_link_reaches_end_to_end_get_flow
@@ -130,6 +273,81 @@ class ServerAuthTest < Minitest::Test
     assert_equal 200, response.status
     assert_equal({ 'verified' => true }, JSON.parse(response.body))
     refute_empty sessions.login(email: 'player@example.com', password: 'a secure password')['access_token']
+  end
+
+  def test_password_recovery_link_reaches_end_to_end_reset_flow
+    sent = []
+    mailer = DungeonCritters::Server::ResendMailer.new(
+      api_key: 'test-key', from: 'noreply@example.com', public_api_url: 'https://api.example.test',
+      environment: 'test', client: ->(payload) { sent << payload }
+    )
+    app = DungeonCritters::Server::App.new(account_service: @accounts, session_service: @sessions)
+    register_account(email: 'player@example.com', password: 'a secure password')
+    @accounts.verify_email(token: @mailer.messages.first[:token])
+    @accounts.request_password_recovery(email: 'player@example.com', ip_address: '192.0.2.60')
+    recovery_dispatcher = DungeonCritters::Server::OutboxDispatcher.new(
+      store: @store, mailer: mailer, verification_tokens: @verification_tokens, clock: @clock
+    )
+    recovery_dispatcher.deliver_pending
+    recovery_url = URI.parse(sent.first[:html][/href="([^"]+)"/, 1])
+    response = Rack::MockRequest.new(app).get(recovery_url.request_uri)
+
+    assert_equal 200, response.status
+    assert_equal 'text/html; charset=utf-8', response['Content-Type']
+    assert_equal 'no-store', response['Cache-Control']
+    assert_equal 'no-referrer', response['Referrer-Policy']
+    assert_includes response.body, '/v1/accounts/password-recovery/complete'
+    token = URI.decode_www_form_component(recovery_url.fragment.delete_prefix('token='))
+    refute_includes response.body, token
+    response = Rack::MockRequest.new(app).post(
+      '/v1/accounts/password-recovery/complete',
+      'CONTENT_TYPE' => 'application/x-www-form-urlencoded',
+      input: URI.encode_www_form('token' => token, 'password' => 'a newer secure password')
+    )
+
+    assert_equal 200, response.status
+    refute_empty JSON.parse(response.body).fetch('access_token')
+  end
+
+  def test_password_recovery_is_single_use_and_revokes_old_sessions
+    register_account(email: 'player@example.com', password: 'a secure password')
+    @accounts.verify_email(token: @mailer.messages.first[:token])
+    old_sessions = 2.times.map do
+      @sessions.login(email: 'player@example.com', password: 'a secure password')
+    end
+    @accounts.request_password_recovery(email: 'player@example.com', ip_address: '192.0.2.40')
+    @dispatcher.deliver_pending
+    token = @mailer.messages.last.fetch(:token)
+
+    replacement = @sessions.complete_password_recovery(token: token, password: 'a newer secure password')
+
+    old_sessions.each do |session|
+      assert_raises(DungeonCritters::Server::AuthenticationError) do
+        @sessions.current(access_token: session.fetch('access_token'))
+      end
+    end
+    assert_equal @store.users.keys.first, @sessions.current(access_token: replacement.fetch('access_token'))['user_id']
+    assert_equal 1, @store.sessions.values.count { |session| session.revoked_at.nil? }
+    assert_raises(DungeonCritters::Server::AuthenticationError) do
+      @sessions.complete_password_recovery(token: token, password: 'another secure password')
+    end
+    assert_raises(DungeonCritters::Server::AuthenticationError) do
+      @sessions.login(email: 'player@example.com', password: 'a secure password')
+    end
+    refute_empty @sessions.login(email: 'player@example.com', password: 'a newer secure password')['access_token']
+  end
+
+  def test_password_recovery_token_expires_after_thirty_minutes
+    register_account(email: 'player@example.com', password: 'a secure password')
+    @accounts.verify_email(token: @mailer.messages.first[:token])
+    @accounts.request_password_recovery(email: 'player@example.com', ip_address: '192.0.2.50')
+    @dispatcher.deliver_pending
+    token = @mailer.messages.last.fetch(:token)
+    @now += DungeonCritters::Server::PASSWORD_RECOVERY_TTL + 1
+
+    assert_raises(DungeonCritters::Server::AuthenticationError) do
+      @sessions.complete_password_recovery(token: token, password: 'a newer secure password')
+    end
   end
 
   def test_only_five_sessions_remain_and_oldest_is_revoked
@@ -371,5 +589,14 @@ class ServerAuthTest < Minitest::Test
 
     refute_empty sent
     refute_includes @store.outbox.values.map(&:inspect).join, sent.first
+  end
+
+  def post_recovery(app, email:, ip:)
+    Rack::MockRequest.new(app).post(
+      '/v1/accounts/password-recovery',
+      'CONTENT_TYPE' => 'application/json',
+      'REMOTE_ADDR' => ip,
+      input: JSON.generate('email' => email)
+    )
   end
 end

@@ -1,6 +1,6 @@
 # Investigación: HTTPS desde Ruby PSDK (ticket #21)
 
-**Estado: BORRADOR para revisión. La campaña 20261118-013809 terminó completa; persiste una anomalía TLS aislada y falta repetirla para determinar su reproducibilidad.**
+**Estado: decisión de #21 documentada. La anomalía TLS observada en la campaña 20261118-013809 no se reprodujo en la campaña dirigida 20261118-020224; se mantienen los límites de cobertura indicados.**
 
 ## Alcance y límites
 
@@ -146,9 +146,11 @@ Los errores son capturables (`SocketError`, `Net::OpenTimeout`, `Timeout::Error`
 
 - `require 'resolv'` **falla** en este Ruby (`NoMethodError: undefined method 'win32_last_socket_error=' for Fiddle:Module`, `win32/registry` incompatible con la `fiddle` empaquetada). `net/http` y `OpenSSL` cargan bien, pero no se debe usar `Resolv`; usar `Addrinfo`/`Socket`.
 
-## Decisión provisional
+## Decisión para el cliente
 
-1. HTTPS con `net/http` + `VERIFY_PEER` es **viable**, pero **solo con un archivo de CA propio** distribuido junto al juego (p. ej. `Data/cacert.pem`, `http.ca_file`) porque el almacén por defecto del Ruby de PSDK no existe. No usar `VERIFY_NONE`. Detectar al arrancar que el archivo existe y avisar claramente si no.
-2. El bundle debe actualizarse con el juego (las CA caducan) y descargarse/verificarse por una vía de confianza; riesgo de cadena de suministro a decidir.
-3. Hacerlo en un hilo evita bloquear en red (DNS/conexión colgada), pero **el handshake TLS bloqueó ~400 ms a los demás hilos** en la prueba aislada. Alternativas a evaluar (**NO VERIFICADAS**): proceso hijo separado (`Process.spawn`/`curl.exe` del sistema con salida a archivo, sondeado desde el juego) para aislar el stall; reutilizar conexión/lanzar la petición en una pantalla de carga donde un tirón sea aceptable.
-4. Antes de adoptar nada, repetir la medición **dentro de PSDK** con `Graphics.update` real.
+1. Usar `net/http` con `VERIFY_PEER` y un CA bundle explícito. El almacén de certificados predeterminado de este Ruby PSDK no existe; nunca usar `VERIFY_NONE`. La configuración del cliente requiere una ruta válida al bundle y falla sin habilitar la autenticación si falta.
+2. Ejecutar las peticiones en segundo plano para evitar bloquear el bucle del juego mientras espera la red. La campaña dirigida en PSDK encontró p95 de `Graphics.update` comparable a la línea base; no demuestra que todas las fases TLS ni todas las redes estén libres de pausas.
+3. La prueba aislada de hilo registró pausas de 370--450 ms, y la campaña anterior registró un máximo anómalo de 7170 ms. La campaña posterior no reprodujo el error TLS ni el máximo; su causalidad no quedó demostrada. Mantener el diagnóstico como limitación conocida, sin cambiar ahora a un proceso hijo.
+4. Distribuir y actualizar el CA bundle mediante un mecanismo de confianza es un requisito operativo pendiente de validación para el paquete final. No confiar en `open_timeout` como plazo máximo: en una prueba de conexión no enrutable excedió ampliamente el valor configurado.
+
+La recomendación provisional de repetir la campaña queda sustituida por la evidencia de `20261118-020224`. No se afirma que la anomalía aislada sea imposible; el resultado solo respalda la viabilidad de HTTPS válido en el entorno probado.

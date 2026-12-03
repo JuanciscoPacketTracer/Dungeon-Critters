@@ -21,6 +21,7 @@ CREATE TABLE IF NOT EXISTS email_outbox (
   nonce text NOT NULL,
   expires_at timestamptz NOT NULL,
   key_version text NOT NULL,
+  purpose text NOT NULL DEFAULT 'verification' CHECK (purpose IN ('verification', 'password_recovery')),
   sent_at timestamptz,
   claimed_at timestamptz,
   claim_token uuid,

@@ -8,14 +8,34 @@ require 'rack'
 require 'rack/mock'
 require 'securerandom'
 require 'timeout'
+require 'tmpdir'
 require 'uri'
 
 require_relative '../server/lib/dungeon_critters_server'
+require_relative '../scripts/00001 Online/00000 AuthClient'
 
 class ServerPostgresRackIntegrationTest < Minitest::Test
   DATABASE_URL = ENV['POSTGRES_TEST_DATABASE_URL']
   ISOLATED_DATABASE = 'dungeon_critters_issue34_test'
   ACCESS_TOKEN = 'synthetic-access-token'
+
+  class RackTransport
+    Response = Struct.new(:status, :headers, :body)
+
+    def initialize(app)
+      @request = Rack::MockRequest.new(app)
+    end
+
+    def request(method:, path:, headers: {}, body: nil)
+      env = { input: body.to_s, 'REMOTE_ADDR' => '192.0.2.50' }
+      headers.each do |key, value|
+        name = key.upcase.tr('-', '_')
+        env[name == 'CONTENT_TYPE' ? name : "HTTP_#{name}"] = value
+      end
+      response = @request.request(method.to_s.upcase, path, env)
+      Response.new(response.status, response.headers, response.body)
+    end
+  end
 
   def setup
     skip 'POSTGRES_TEST_DATABASE_URL is not configured' unless DATABASE_URL
@@ -47,6 +67,153 @@ class ServerPostgresRackIntegrationTest < Minitest::Test
     ENV['PGOPTIONS'] = @previous_pgoptions
     @connection&.exec("DROP SCHEMA IF EXISTS #{@connection.quote_ident(@schema)} CASCADE") if @schema
     @connection&.close
+    @outbox_store&.instance_variable_get(:@connection)&.close
+    FileUtils.remove_entry(@token_directory) if @token_directory && File.directory?(@token_directory)
+  end
+
+  def test_game_account_cycle_with_real_postgres_argon2_and_protected_session
+    skip 'Windows DPAPI is required for this combined client test' unless RUBY_PLATFORM.match?(/mswin|mingw/i)
+
+    @token_directory = Dir.mktmpdir('dctk-account-postgres')
+    online = DungeonCritters::Online
+    token_store = online::ProtectedTokenStore.new(path: File.join(@token_directory, 'session.dat'))
+    auth = online::GameAuth.new(transport: RackTransport.new(@app), token_store: token_store)
+    email = 'lifecycle@example.test'
+    password = 'synthetic-account-password'
+    assert auth.register(email: email, password: password).wait(3).success?
+    assert auth.login(email: email, password: password).wait(3).success?
+    profile = auth.profile.wait(3)
+    assert profile.failed?
+    assert_equal 403, profile.error.status
+    assert auth.resend_verification.wait(3).success?
+    verification = deliver_test_mail.find { |message| message[:purpose] == 'verification' }
+    response = @request.post(
+      '/v1/accounts/verify-email', 'CONTENT_TYPE' => 'application/json',
+      input: JSON.generate('token' => verification.fetch(:token))
+    )
+    assert_equal 200, response.status
+    assert_equal({ 'alias' => nil }, auth.profile.wait(3).value)
+    assert auth.set_alias(public_alias: 'Synthetic_Alias').wait(3).success?
+    assert_equal({ 'alias' => 'synthetic_alias' }, auth.profile.wait(3).value)
+
+    first_session = token_store.load
+    saved_bytes = File.binread(File.join(@token_directory, 'session.dat'))
+    refute_includes saved_bytes, first_session.access_token
+    refute_includes saved_bytes, first_session.refresh_token
+    restarted = online::GameAuth.new(
+      transport: RackTransport.new(@app), token_store: token_store, restored_session: token_store.load
+    )
+    assert restarted.refresh.wait(3).success?
+    rotated_session = token_store.load
+    refute_equal first_session.refresh_token, rotated_session.refresh_token
+    rejected = @request.post(
+      '/v1/sessions/refresh', 'CONTENT_TYPE' => 'application/json',
+      input: JSON.generate('refresh_token' => first_session.refresh_token)
+    )
+    assert_equal 401, rejected.status
+
+    assert restarted.request_password_recovery(email: email).wait(3).success?
+    recovery = deliver_test_mail.find { |message| message[:purpose] == 'password_recovery' }
+    reset_body = JSON.generate('token' => recovery.fetch(:token), 'password' => 'replacement-synthetic-password')
+    reset = @request.post(
+      '/v1/accounts/password-recovery/complete', 'CONTENT_TYPE' => 'application/json', input: reset_body
+    )
+    assert_equal 200, reset.status
+    assert_equal 401, @request.post(
+      '/v1/accounts/password-recovery/complete', 'CONTENT_TYPE' => 'application/json', input: reset_body
+    ).status
+    invalid_refresh = restarted.refresh.wait(3)
+    assert invalid_refresh.failed?
+    assert_equal :session_invalid, invalid_refresh.error.code
+    assert_nil token_store.load
+    refute restarted.authenticated?
+    assert restarted.login(email: email, password: 'replacement-synthetic-password').wait(3).success?
+    assert restarted.logout.wait(3).success?
+    assert_nil token_store.load
+    refute restarted.authenticated?
+    assert_equal 1, scalar('SELECT count(*) FROM password_recoveries WHERE used_at IS NOT NULL')
+    digest = @connection.exec_params('SELECT password_digest FROM users WHERE email = $1', [email]).first
+    assert_match(/\A\$argon2id\$v=19\$m=19456,t=2,p=1\$/, digest.fetch('password_digest'))
+  end
+
+  def test_unverified_session_cannot_write_saves_or_another_accounts_profile
+    accounts = []
+    %w[first second].each do |name|
+      email = "#{name}@example.test"
+      assert_equal 200, @request.post(
+        '/v1/accounts', 'CONTENT_TYPE' => 'application/json',
+        input: JSON.generate('email' => email, 'password' => 'synthetic-account-password')
+      ).status
+      login = @request.post(
+        '/v1/sessions', 'CONTENT_TYPE' => 'application/json',
+        input: JSON.generate('email' => email, 'password' => 'synthetic-account-password')
+      )
+      assert_equal 200, login.status
+      accounts << JSON.parse(login.body)
+    end
+    first_headers = { 'HTTP_AUTHORIZATION' => "Bearer #{accounts.first.fetch('access_token')}" }
+    second_headers = { 'HTTP_AUTHORIZATION' => "Bearer #{accounts.last.fetch('access_token')}" }
+    payload = valid_payload
+    rejected = @request.post(
+      '/v1/saves/1/versions', upload_headers(payload, upload_id: 'unverified-upload').merge(first_headers, input: payload)
+    )
+    assert_equal 401, rejected.status
+    assert_equal 0, scalar('SELECT count(*) FROM save_versions')
+
+    assert_equal 200, @request.post('/v1/accounts/resend-verification', first_headers).status
+    verification = deliver_test_mail.find { |message| message[:email] == 'first@example.test' }
+    assert_equal 200, @request.post(
+      '/v1/accounts/verify-email', 'CONTENT_TYPE' => 'application/json',
+      input: JSON.generate('token' => verification.fetch(:token))
+    ).status
+    profile = @request.put(
+      '/v1/profile', first_headers.merge('CONTENT_TYPE' => 'application/json', input: '{"alias":"first_alias"}')
+    )
+    assert_equal 200, profile.status
+    assert_equal 403, @request.put(
+      '/v1/profile', second_headers.merge('CONTENT_TYPE' => 'application/json', input: '{"alias":"second_alias"}')
+    ).status
+    assert_equal 1, scalar('SELECT count(*) FROM public_profiles')
+    assert_equal({ 'alias' => 'first_alias' }, JSON.parse(@request.get('/v1/profile', first_headers).body))
+
+    assert_equal 200, @request.post('/v1/accounts/resend-verification', second_headers).status
+    second_verification = deliver_test_mail.find { |message| message[:email] == 'second@example.test' }
+    assert_equal 200, @request.post(
+      '/v1/accounts/verify-email', 'CONTENT_TYPE' => 'application/json',
+      input: JSON.generate('token' => second_verification.fetch(:token))
+    ).status
+    assert_equal({ 'alias' => nil }, JSON.parse(@request.get('/v1/profile', second_headers).body))
+    assert_equal 409, @request.put(
+      '/v1/profile', second_headers.merge('CONTENT_TYPE' => 'application/json', input: '{"alias":"FIRST_ALIAS"}')
+    ).status
+    assert_equal 200, @request.put(
+      '/v1/profile', second_headers.merge('CONTENT_TYPE' => 'application/json', input: '{"alias":"second_alias"}')
+    ).status
+    assert_equal({ 'alias' => 'first_alias' }, JSON.parse(@request.get('/v1/profile', first_headers).body))
+    assert_equal({ 'alias' => 'second_alias' }, JSON.parse(@request.get('/v1/profile', second_headers).body))
+  end
+
+  def test_recovery_limits_survive_an_application_restart
+    3.times do
+      assert_equal 200, @request.post(
+        '/v1/accounts/password-recovery', 'CONTENT_TYPE' => 'application/json',
+        'REMOTE_ADDR' => '192.0.2.60', input: '{"email":"missing@example.test"}'
+      ).status
+    end
+    restarted_app, = Rack::Builder.parse_file(File.expand_path('../server/config.ru', __dir__))
+    response = Rack::MockRequest.new(restarted_app).post(
+      '/v1/accounts/password-recovery', 'CONTENT_TYPE' => 'application/json',
+      'REMOTE_ADDR' => '192.0.2.60', input: '{"email":"missing@example.test"}'
+    )
+
+    assert_equal 200, response.status
+    assert_equal({ 'recovery_requested' => true }, JSON.parse(response.body))
+    row = @connection.exec("SELECT key_digest, request_count, backoff_level, blocked_until
+                            FROM password_recovery_rate_limits WHERE scope = 'account'").first
+    assert_equal 3, row.fetch('request_count').to_i
+    assert_equal 1, row.fetch('backoff_level').to_i
+    assert Time.parse(row.fetch('blocked_until')) > Time.now.utc
+    assert_match(/\A[0-9a-f]{64}\z/, row.fetch('key_digest'))
   end
 
   def test_real_rack_upload_replays_exact_bytes_and_rejects_invalid_payload_without_writes
@@ -216,10 +383,28 @@ class ServerPostgresRackIntegrationTest < Minitest::Test
 
   private
 
+  def deliver_test_mail
+    messages = []
+    mailer = Object.new
+    %w[verification password_recovery].each do |purpose|
+      mailer.define_singleton_method("send_#{purpose}") do |**message|
+        messages << message.merge(purpose: purpose)
+      end
+    end
+    @outbox_store ||= DungeonCritters::Server::PostgresStore.new(@database_url)
+    dispatcher = DungeonCritters::Server::OutboxDispatcher.new(
+      store: @outbox_store, mailer: mailer,
+      verification_tokens: DungeonCritters::Server::VerificationTokenCodec.from_env
+    )
+    dispatcher.deliver_pending
+    messages
+  end
+
   def apply_schema
     [
       File.expand_path('../server/db/001_sessions.sql', __dir__),
       File.expand_path('../server/db/002_outbox_retry_state.sql', __dir__),
+      File.expand_path('../server/db/003_password_recovery.sql', __dir__),
       File.expand_path('../server/db/20261119_34_cloud_save_versions.sql', __dir__),
       File.expand_path('../server/db/20261120_25_public_profiles.sql', __dir__)
     ].each { |path| @connection.exec(File.read(path)) }
