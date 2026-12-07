@@ -81,15 +81,16 @@ aceptación humana:
   `Cuenta y nube`, con navegación y confirmación del menú original. Las
   pruebas headless cubren teclado y ratón. La primera prueba gráfica detectó
   que la pantalla usaba `SpriteStack` fuera del espacio de nombres de PSDK;
-  se corrigió a `UI::SpriteStack` también en historial y ranking. Falta
-  confirmar el acceso gráfico tras esta corrección. La cuenta y el perfil
+  se corrigió a `UI::SpriteStack` también en historial y ranking; el usuario
+  confirmó que puede abrirlos. La cuenta y el perfil
   usan `Input.get_text` de PSDK sin llamar a una API de teclado inexistente.
   La prueba gráfica de cuenta detectó además que Shift activaba controles del
   juego y que la ventana recortaba texto; se corrigieron los controles de
   escritura y las dimensiones, y F2 cambia entre registro e inicio de sesión.
   La siguiente prueba confirmó registro, correo e inicio de sesión, pero
   mostró superposición de mensajes y que Enter no guardaba el alias. Se
-  corrigieron ambos problemas; falta comprobarlos gráficamente.
+  corrigieron ambos problemas; el usuario confirmó que puede guardar el alias
+  y verlo al volver a abrir el perfil.
 - **API/migración:** `server/config.ru` monta la API opaca sobre la API de
   cuentas. Hay endpoints de perfil privado, slots, versiones, descarga y
   ranking, más una migración PostgreSQL. La retención de accepted versions
@@ -125,8 +126,9 @@ aceptación humana:
   Hay una escena autenticada para establecer el alias desde pausa y un hub de
   título que abre el ranking público; el menú de pausa conserva su acceso
   directo. La API y la UI usan `is_self` para destacar la fila propia sin
-  exponer IDs; solo usuarios con alias participan. Falta verificar la pantalla
-  en el runtime gráfico.
+  exponer IDs; solo usuarios con alias participan. El usuario confirmó que la
+  pantalla abre y se muestra vacía; la
+  consulta pública de staging devolvió cero entradas.
 - **Criterios canónicos:** #9 y los tickets operativos fueron alineados al
   contrato opaco/declarado; #36 se cerró como supersedido y se retiraron sus
   dependencias obsoletas de #37 y #41. #43 sigue abierto y no se declara
@@ -171,8 +173,9 @@ aceptación humana:
   `Net::HTTP` usa `code`, no `status`, y el servidor entrega el vencimiento
   como `expires_at`. Hay regresiones locales para ambos casos.
   El usuario confirmó correo, verificación e inicio de sesión en el juego;
-  falta verificar alias, subida y ranking en el flujo gráfico, una instalación
-  de prueba y un segundo Windows.
+  confirmó también que el alias persiste y que el ranking abre vacío. Falta
+  verificar subida y ranking con resultados, una instalación de prueba y un
+  segundo Windows.
 - **Verificación local actual:** `bundle exec ruby test/run.rb`, con
   `TEST_DATABASE_URL` configurada, pasó con 149 pruebas y 1006 assertions, sin
   fallos, errores ni skips. Sin PostgreSQL, la suite anterior pasó con 113
