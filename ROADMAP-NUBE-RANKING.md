@@ -137,10 +137,12 @@ aceptación humana:
   `tools/prepare_isolated_staging_sql.rb` para generar la creación transaccional
   del esquema y sus tablas sin modificar `public`; el usuario la ejecutó en
   Supabase. La inspección remota confirmó ocho tablas vacías y ausencia de
-  permisos para `anon`, `authenticated` y `service_role`. Supabase advierte
-  que las tablas no tienen RLS: no se observó acceso de esos roles, pero falta
-  RLS como defensa adicional. `tools/prepare_isolated_role_sql.rb` prepara RLS
-  y un rol limitado; está probado localmente, pero no aplicado en Supabase. Se preparó
+  permisos para `anon`, `authenticated` y `service_role`. El usuario aplicó
+  `tools/prepare_isolated_role_sql.rb`: se confirmó RLS y la política del
+  backend en las ocho tablas, permisos CRUD del rol limitado sin TRUNCATE y
+  ausencia de permisos CRUD de ese rol en las tablas de `public`. La política
+  permite al backend acceder a todas las filas; la API separa las cuentas.
+  Falta configurar su contraseña y verificar su conexión con TLS. Se preparó
   `render.yaml` con Puma, Ruby 3.4.4, variables externas y despliegue
   automático apagado; se probó `/health` por HTTP en Puma local, no en Render.
   El usuario informó conexión GitHub/Render y una clave Resend existente con
