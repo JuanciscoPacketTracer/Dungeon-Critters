@@ -3,17 +3,21 @@
 require_relative '../test_helper'
 require_relative '../support/controlled_async_transport'
 
-class SpriteStack
-  Text = Struct.new(:text, :visible)
+module UI
+  unless const_defined?(:SpriteStack, false)
+    class SpriteStack
+      Text = Struct.new(:text, :visible)
 
-  def initialize(*)
-    @texts = []
-  end
+      def initialize(*)
+        @texts = []
+      end
 
-  def add_text(*)
-    text = Text.new('', true)
-    @texts << text
-    text
+      def add_text(*arguments)
+        text = Text.new(arguments[4], true)
+        @texts << text
+        text
+      end
+    end
   end
 end
 

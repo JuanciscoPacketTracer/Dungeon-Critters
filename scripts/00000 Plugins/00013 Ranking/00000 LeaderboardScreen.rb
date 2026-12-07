@@ -249,7 +249,7 @@ module DungeonCritters
 
         def create_graphics
           create_viewport if respond_to?(:create_viewport, true)
-          @stack = SpriteStack.new(@viewport)
+          @stack = UI::SpriteStack.new(@viewport)
           @status_text = @stack.add_text(8, 8, 280, 24, '')
           @row_texts = 8.times.map { |index| @stack.add_text(8, 36 + (index * 22), 280, 20, '') }
           @page_text = @stack.add_text(8, 220, 280, 20, '')

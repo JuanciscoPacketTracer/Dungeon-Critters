@@ -18,24 +18,36 @@ module GamePlay
   end
 end
 
-unless defined?(SpriteStack)
-  class SpriteStack
-    Text = Struct.new(:text, :visible)
-
-    def initialize(*)
-      @texts = []
-    end
-
-    def add_text(*arguments)
-      text = Text.new(arguments[4], true)
-      @texts << text
-      text
-    end
-
-  end
-end
-
 module UI
+  unless const_defined?(:Window, false)
+    class Window
+      Text = Struct.new(:text)
+
+      def initialize(*)
+      end
+
+      def add_text(*)
+        Text.new
+      end
+    end
+  end
+
+  unless const_defined?(:SpriteStack, false)
+    class SpriteStack
+      Text = Struct.new(:text, :visible)
+
+      def initialize(*)
+        @texts = []
+      end
+
+      def add_text(*arguments)
+        text = Text.new(arguments[4], true)
+        @texts << text
+        text
+      end
+    end
+  end
+
   class TitleControls < SpriteStack
     attr_reader :added_texts
     attr_reader :index, :play_bg, :credit_bg
@@ -119,6 +131,10 @@ module Input
     def trigger?(key)
       online_title_test_key == key
     end
+
+    def get_text
+      nil
+    end
   end
 end
 
@@ -196,6 +212,51 @@ class OnlineTitleMenuTest < Minitest::Test
     scene.update_inputs
 
     assert_empty scene.scene_calls
+  ensure
+    Input.online_title_test_key = nil
+  end
+
+  def test_confirming_online_option_creates_and_updates_hub_graphics
+    scene = Scene_Title.new
+    scene.title_controls.index = 2
+    scene.define_singleton_method(:call_scene) do |scene_class|
+      hub = scene_class.new
+      hub.send(:create_graphics)
+      hub.update_graphics
+      @scene_calls << hub
+    end
+    Input.online_title_test_key = :A
+
+    scene.update_inputs
+
+    hub = scene.scene_calls.fetch(0)
+    assert_instance_of DungeonCritters::Online::OnlineHubScene, hub
+    assert_equal 'Cuenta y nube', hub.instance_variable_get(:@title_text).text
+  ensure
+    Input.online_title_test_key = nil
+  end
+
+  def test_cloud_history_creates_graphics_with_psdk_sprite_stack
+    scene = DungeonCritters::Online::CloudSaveScene.new(nil, 1, 'build')
+    screen = scene.instance_variable_get(:@screen)
+    screen.define_singleton_method(:start_load) { true }
+
+    scene.send(:create_graphics)
+
+    assert_instance_of UI::SpriteStack, scene.instance_variable_get(:@stack)
+    assert_equal 8, scene.instance_variable_get(:@row_texts).length
+  end
+
+  def test_profile_scene_opens_and_closes_without_virtual_keyboard_api
+    client = Object.new
+    client.define_singleton_method(:request_async) { |**| Object.new }
+    scene = DungeonCritters::Online::PublicProfileScene.new(client)
+
+    scene.send(:create_graphics)
+    Input.online_title_test_key = :B
+    scene.update_inputs
+
+    assert_equal false, scene.instance_variable_get(:@running)
   ensure
     Input.online_title_test_key = nil
   end

@@ -72,7 +72,6 @@ module DungeonCritters
             end
           end
           if Input.trigger?(:B)
-            Input.close_virtual_keyboard
             @running = false
             return false
           end
@@ -119,7 +118,6 @@ module DungeonCritters
           @window = UI::Window.new(@viewport, 16, 48, 288, 96)
           @alias_text = @window.add_text(8, 8, 272, 20, '')
           @status_text = @window.add_text(8, 40, 272, 32, @status)
-          Input.open_virtual_keyboard
         end
 
         def submit_alias
@@ -207,7 +205,7 @@ module DungeonCritters
 
         def create_graphics
           create_viewport if respond_to?(:create_viewport, true)
-          @stack = SpriteStack.new(@viewport)
+          @stack = UI::SpriteStack.new(@viewport)
           @status_text = @stack.add_text(8, 8, 300, 18, '')
           @slot_status_text = @stack.add_text(8, 26, 300, 18, '')
           @row_texts = VISIBLE_ROWS.times.map do |index|
@@ -353,7 +351,7 @@ module DungeonCritters
 
         def create_graphics
           create_viewport if respond_to?(:create_viewport, true)
-          @stack = SpriteStack.new(@viewport)
+          @stack = UI::SpriteStack.new(@viewport)
           @title_text = @stack.add_text(8, 12, 300, 24, 'Cuenta y nube')
           @status_text = @stack.add_text(8, 40, 300, 32, '')
           @option_texts = 4.times.map do |index|

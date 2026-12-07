@@ -79,7 +79,11 @@ aceptación humana:
 
 - **Acceso desde título:** se sustituyó el atajo X por la opción seleccionable
   `Cuenta y nube`, con navegación y confirmación del menú original. Las
-  pruebas headless cubren teclado y ratón; falta probarla en el juego gráfico.
+  pruebas headless cubren teclado y ratón. La primera prueba gráfica detectó
+  que la pantalla usaba `SpriteStack` fuera del espacio de nombres de PSDK;
+  se corrigió a `UI::SpriteStack` también en historial y ranking. Falta
+  confirmar el acceso gráfico tras esta corrección. La cuenta y el perfil
+  usan `Input.get_text` de PSDK sin llamar a una API de teclado inexistente.
 - **API/migración:** `server/config.ru` monta la API opaca sobre la API de
   cuentas. Hay endpoints de perfil privado, slots, versiones, descarga y
   ranking, más una migración PostgreSQL. La retención de accepted versions
@@ -161,7 +165,7 @@ aceptación humana:
   Falta verificar correo real, flujo gráfico, una instalación de prueba y un
   segundo Windows.
 - **Verificación local actual:** `bundle exec ruby test/run.rb`, con
-  `TEST_DATABASE_URL` configurada, pasó con 134 pruebas y 964 assertions, sin
+  `TEST_DATABASE_URL` configurada, pasó con 139 pruebas y 971 assertions, sin
   fallos, errores ni skips. Sin PostgreSQL, la suite anterior pasó con 113
   pruebas y 817 assertions. `ruby -c` del runtime PSDK pasó anteriormente para
   seis scripts y el servidor; la sintaxis del nuevo test y `git diff --check`

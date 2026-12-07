@@ -141,7 +141,6 @@ module DungeonCritters
           @password_text = @window.add_text(8, 48, 272, 16, '')
           @status_text = @window.add_text(8, 72, 272, 40, '')
           @cloud_status_text = @window.add_text(8, 120, 272, 16, '')
-          Input.open_virtual_keyboard if @configured
         end
 
         def toggle_mode
@@ -216,7 +215,6 @@ module DungeonCritters
         def cancel
           GameAuthRuntime.cancel_pending_operations
           @form.clear_password
-          Input.close_virtual_keyboard
           @running = false
         end
       end

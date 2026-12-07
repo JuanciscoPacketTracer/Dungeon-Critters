@@ -22,13 +22,6 @@ class Scene_Map
 end
 
 module Input
-  class << self
-    attr_accessor :keyboard_opened
-
-    def open_virtual_keyboard
-      self.keyboard_opened = true
-    end
-  end
 end
 
 module UI
@@ -285,12 +278,23 @@ class AuthSceneTest < Minitest::Test
   def test_missing_configuration_is_shown_without_opening_authentication
     DungeonCritters::Online::GameAuthRuntime.clear_configuration
     scene = DungeonCritters::Online::GameAuthScene.new
-    Input.keyboard_opened = false
     scene.send(:create_graphics)
 
     assert_equal 'La autenticación online no está configurada.', scene.instance_variable_get(:@status)
     assert_equal :configuration, scene.instance_variable_get(:@mode)
-    refute Input.keyboard_opened
+  end
+
+  def test_configured_auth_scene_opens_and_closes_without_virtual_keyboard_api
+    auth = DungeonCritters::Online::GameAuth.new(transport: DungeonCritters::Online::ControlledTransport.new)
+    DungeonCritters::Online::GameAuthRuntime.configure(auth)
+    scene = DungeonCritters::Online::GameAuthScene.new
+
+    scene.send(:create_graphics)
+    scene.send(:cancel)
+
+    assert_equal false, scene.instance_variable_get(:@running)
+  ensure
+    DungeonCritters::Online::GameAuthRuntime.clear_configuration
   end
 
   def test_invalid_environment_configuration_is_rejected_without_raising
