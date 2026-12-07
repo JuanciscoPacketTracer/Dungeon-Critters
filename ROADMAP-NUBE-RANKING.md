@@ -1,6 +1,6 @@
 # Roadmap: partidas en la nube y ranking
 
-Estado analizado: 5 de diciembre de 2026. Este documento organiza el trabajo;
+Estado analizado: 6 de diciembre de 2026. Este documento organiza el trabajo;
 no modifica la especificación, las dependencias de GitHub ni las decisiones
 aprobadas. La fuente de requisitos es la [especificación #9](https://github.com/JuanciscoPacketTracer/dungeon-critters/issues/9),
 sus comentarios, incidencias hijas y el [mapa #2](https://github.com/JuanciscoPacketTracer/dungeon-critters/issues/2).
@@ -304,10 +304,24 @@ documentada. No declarar terminado por un despliegue o por pruebas headless.
 - Última suite headless de la integración, comunicada en la sesión anterior:
   **231 pruebas, 1278 aserciones, 0 fallos, 0 errores y 25 omisiones**.
   Las omisiones corresponden a configuración de PostgreSQL/TLS ausente.
+- En un prototipo aislado posterior, la suite completa pasó con **244 pruebas,
+  1299 aserciones, 0 fallos, 0 errores y 25 omisiones**. También pasó una
+  prueba de carga de los módulos con Ruby PSDK 3.0.6, y el inventario JSON
+  validó. Durante la suite se imprimió un error interno del servidor pese al
+  resultado verde; falta determinar si es ruido esperado. Estos resultados no
+  prueban integración gráfica, transporte real ni compatibilidad de una
+  partida completa, y no deben atribuirse a esta rama.
 - El usuario ejecutó previamente PostgreSQL local temporal: **8 pruebas,
   83 aserciones, 0 fallos, 0 errores y 0 omisiones**. Esa ejecución fue
   anterior a la persistencia nueva de pendientes; no prueba su integración
   con PostgreSQL. Se probó un round-trip sintético del store con Ruby PSDK.
+- Hay dos resultados de inspección de partidas que no se pueden combinar:
+  el inventario documenta una auditoría de seis partidas disponibles y bayas
+  activas; la ejecución posterior comunicada por el usuario informa seis
+  partidas principales, cero inspeccionadas y seis no disponibles, por lo que
+  variables propias, datos de usuario, Nuzlocke y bayas quedaron sin
+  determinar. Debe repetirse la inspección sobre la ubicación y el conjunto
+  de partidas que realmente se usarán, sin exponer valores ni nombres.
 - No se ha demostrado el flujo completo desde el juego ni la restauración
   real en otro equipo. El códec parcial no es una copia completa.
 - La persistencia local de pendientes no cifra el contenido y no garantiza
@@ -319,11 +333,40 @@ documentada. No declarar terminado por un despliegue o por pruebas headless.
 - El criterio completo de #45 requiere su ejecución Ruby 3.0 y pruebas
   manuales; sintaxis o una prueba aislada en Ruby PSDK no las sustituyen.
 
+## Bloqueos y cómo resolverlos
+
+Estos bloqueos explican por qué los tres objetivos todavía no se pueden
+declarar completos. Salvo las decisiones de contrato y las pruebas manuales
+protegidas por aprobación, son trabajo técnico pendiente, no imposibilidades
+intrínsecas. Los prototipos citados están aislados y no equivalen a código
+integrado en esta rama.
+
+| Bloqueo | Objetivos afectados y evidencia | Vía de resolución o límite |
+| --- | --- | --- |
+| Base de integración no seleccionada | Guardar, cargar y ranking. El código de cuenta/API de la integración descrita arriba y los códecs/cliente probados después provienen de worktrees y bases distintas; no forman una entrega reproducible en esta rama. | Elegir y registrar una base reproducible; comparar los cambios por archivo, integrar solo los revisados y ejecutar CI sobre esa base. No copiar carpetas completas ni asumir que código local no versionado está disponible. |
+| Partidas de referencia inaccesibles y resultados discordantes | Principalmente guardar y cargar. La auditoría anterior encontró seis partidas inspeccionables y bayas no predeterminadas; el resultado posterior del usuario encontró seis inaccesibles y no pudo determinar ese estado. Sin un conjunto de referencia accesible no se puede certificar cobertura ni pérdida cero. | Repetir el inspector de solo lectura contra la ruta efectiva de los guardados elegidos y el runtime compatible. Aclarar por qué no están disponibles; si no se pueden inspeccionar, obtener una partida de prueba generada/exportada de forma segura. No adivinar ni omitir estado desconocido; mantenerlo rechazado hasta caracterizarlo. |
+| Esquema de partida incompleto y sin códec compuesto | Guardar y cargar. El prototipo cubre algunos campos (switches, variables, self-switches, parte del mapa y bayas), pero no compone una partida completa con entrenador, equipo/almacenamiento, inventario, Bestiario, misiones, plugins y metadatos compatibles. El cliente no debe presentar ese snapshot parcial como copia completa. | Cerrar el inventario con partidas inspeccionables; implementar adaptadores versionados para todo campo persistente requerido, incluyendo bayas activas y plugins instalados; componer un esquema cerrado con catálogos y referencias validadas. Rechazar explícitamente tipos/campos no soportados y probar round-trip y fallos tardíos antes de habilitar el flujo completo. |
+| Catálogos de datos PSDK no resueltos | Guardar y cargar; el códec de mapa requiere validar mapas, eventos y etiquetas contra los datos instalados. Un builder candidato usa métodos `each_data_*` que no aparecen en los scripts inspeccionados, así que no está demostrado que pueda obtener catálogos válidos en el runtime objetivo. | Identificar las APIs reales de `GameData`/PSDK en la versión distribuida, construir los catálogos desde ellas e integrar pruebas con datos reales de mapas y eventos. No sustituir un catálogo ausente por una lista vacía ni aceptar IDs sin validar. |
+| Semántica de eventos borrados contradictoria/no demostrada | Guardar y cargar (#30). `Game_Event#erase` activa indicadores de ejecución y `Game_Map#save_events` captura posición, dirección, ruta y puente, pero no captura por sí mismo un ledger de borrados. A la vez, el inventario clasifica `erased-events` como serializable y cita estado de Environment sin que la auditoría de código haya localizado ese ledger. | Resolver la discrepancia con evidencia del runtime y del criterio aprobado: si el borrado debe persistir, implementar un ledger duradero por mapa/evento, incluirlo en guardado/carga local y nube, y probar recarga y migración; si debe ser transitorio, solicitar y registrar la decisión correspondiente antes de cambiar el criterio. Hasta entonces, no afirmar que #30 está cubierto. |
+| Captura y subida no conectadas al ciclo real del juego | Guardar. El prototipo captura tras un guardado local confirmado y mantiene el snapshot ante conflicto/error, pero el proveedor real de estado, transporte HTTPS, autenticación, `upload_id` y versión padre se inyectan; no se ha probado el recorrido desde una partida real. Tampoco se verificó estado durable de cuenta/ranura, padre confirmado y reintentos tras reinicios en ese prototipo. | Conectar captura al checkpoint seguro del PSDK; persistir de forma segura la asociación cuenta/ranura, operación pendiente y padre confirmado; integrar HTTPS verificado y errores/reintentos limitados. Probar respuesta perdida, duplicación, reinicio, conflicto, desconexión y dos cuentas sin bloquear el guardado local. |
+| Contrato HTTP e infraestructura no reconciliados | Guardar, cargar y ranking. La API parcial documentada no coincide plenamente con rutas/códigos de la decisión #8; además, Render es el destino aprobado mientras el staging observado usa Heroku. No se debe integrar contra un contrato o destino cuya autoridad no esté clara. | Comparar consumidores y decisión aprobada; obtener autorización y actualizar el contrato por el proceso establecido si hace falta cambiarlo. Verificar el destino de staging y sus límites antes de configurar o desplegar. No usar credenciales reales, aplicar migraciones remotas ni desplegar sin aprobación. |
+| Carga/restauración no implementada ni validada en segundo dispositivo | Cargar. No existe aún el recorrido completo de historial, descarga, validación y reconstrucción aislada en esta base. Restaurar sobre la partida actual sin una copia recuperable sería riesgoso; #43 exige prueba en otro dispositivo y decisión expresa antes de activación productiva. | Implementar historial/descarga conforme a #8, validar hash, tamaño, esquema y compatibilidad, reconstruir en staging y publicar una copia local recuperable solo tras validación completa. Probar rollback y preservación de la partida existente en un segundo Windows. Mantener `remote_restore_enabled=false` hasta completar #43 y registrar la decisión. |
+| Ranking no implementado de extremo a extremo | Ranking. No hay un endpoint y una pantalla integrados y probados desde el juego en esta base; la fuente debe derivarse en el servidor desde una partida validada, no confiar en cifras reportadas libremente por el cliente. | Tras cerrar el esquema y los bloqueos de #25/#32/#36/#37, implementar almacenamiento del mejor resultado, orden/desempates, exclusión de conflictos, paginación y respuesta pública mínima según #8. Conectar la UI no bloqueante y probar privacidad, cuenta propia, vacío, errores y red sin sesión. |
+| Puertas operativas y verificaciones manuales pendientes | Los tres objetivos en staging/aceptación final. Faltan evidencias actuales de despliegue y respaldo recuperable; el remitente de Resend de prueba no cubre destinatarios arbitrarios. También faltan las verificaciones exigidas por #45 (Ruby 3.0/PostgreSQL/TLS) y la ejecución del PSDK de 32 bits, DPAPI, UI y dispositivo secundario. | Ejecutar pruebas aisladas y CI primero. Para aceptación final se necesita staging autorizado, configuración de correo aprobada, respaldo restaurable y pruebas manuales en Windows/PSDK objetivo; pedir intervención del responsable solo para credenciales, dominio/DNS, cambios remotos y aprobación de activación. No afirmar compatibilidad ni despliegue antes de esa evidencia. |
+
 ## Siguiente trabajo recomendado
 
-Revisar y completar los criterios abiertos de **#23, #26, #28 y #27** sobre
-una base reproducible, preservando la demostración local de #34. Después
-cerrar formalmente los bloqueos de #34 y continuar con #29–#32. La
-reconciliación de contratos y la elección de infraestructura requieren una
-decisión autorizada si cambian lo aprobado; el despliegue y los datos reales
-permanecen fuera del trabajo local hasta cumplir sus puertas.
+1. Repetir la inspección de partidas en una ubicación accesible y reconciliarla
+   con el inventario anterior; definir qué estado se puede usar como referencia.
+2. Seleccionar una base reproducible y resolver las diferencias de contrato
+   HTTP e infraestructura por el proceso de decisiones aprobado.
+3. Completar #23, #26, #28 y #27; resolver explícitamente catálogos PSDK y
+   persistencia de eventos borrados antes de certificar el contrato de partida.
+4. Componer los adaptadores faltantes y demostrar round-trip completo; después
+   conectar la captura y la subida al juego conforme a #34 y #39/#40.
+5. Implementar historial/restauración y ranking desde el juego. La restauración
+   productiva queda condicionada a la prueba en segundo dispositivo y decisión
+   de #43; el ranking depende de una partida validada y de su backend.
+6. Completar las puertas de #16/#45 y las verificaciones manuales aprobadas.
+   Credenciales, dominio/DNS, despliegues, migraciones remotas y activación de
+   restore requieren intervención/autorización del responsable.
