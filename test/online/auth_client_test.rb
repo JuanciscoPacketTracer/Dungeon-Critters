@@ -315,6 +315,42 @@ class AuthClientTest < Minitest::Test
     refute @client.authenticated?
   end
 
+  def test_real_transport_authentication_handles_net_http_responses
+    ca_file = Tempfile.new('auth-ca')
+    ca_file.write(valid_ca_certificate.to_pem)
+    ca_file.close
+    transport = DungeonCritters::Online::NetHttpTransport.new(
+      base_url: 'https://api.example.test', ca_file: ca_file.path
+    )
+    client = DungeonCritters::Online::AuthClient.new(transport)
+    response = Net::HTTPOK.new('1.1', '200', 'OK')
+    response.instance_variable_set(:@read, true)
+    response.body = session_json(access: 'access-1', refresh: 'refresh-1')
+    http = Object.new
+    http.define_singleton_method(:request) { |_request| response }
+    Net::HTTP.stub(:start, ->(*_args, **_kwargs, &block) { block.call(http) }) do
+      result = client.login(email: 'player@example.com', password: 'test-only-password').wait(2)
+      assert result.success?, "authentication failed: #{result.error.class}##{result.error.respond_to?(:name) ? result.error.name : 'unknown'}"
+      assert client.authenticated?
+
+      response = Net::HTTPUnauthorized.new('1.1', '401', 'Unauthorized')
+      response.instance_variable_set(:@read, true)
+      response.body = '{"code":"authentication_failed"}'
+      result = client.login(email: 'player@example.com', password: 'wrong-password').wait(2)
+      assert_instance_of DungeonCritters::Online::AuthClient::ApiError, result.error
+      assert_equal 401, result.error.status
+
+      response = Net::HTTPOK.new('1.1', '200', 'OK')
+      response.instance_variable_set(:@read, true)
+      response.body = 'not-json'
+      result = client.register(email: 'player@example.com', password: 'test-only-password').wait(2)
+      assert_instance_of DungeonCritters::Online::AuthClient::ApiError, result.error
+      assert_equal 200, result.error.status
+    end
+  ensure
+    ca_file&.unlink
+  end
+
   def test_real_transport_requires_https
     assert_raises(ArgumentError) do
       DungeonCritters::Online::NetHttpTransport.new(

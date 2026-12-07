@@ -144,18 +144,21 @@ aceptación humana:
   permite al backend acceder a todas las filas; la API separa las cuentas.
   El usuario configuró la contraseña fuera del chat y confirmó mediante `psql`
   que el rol se conecta y usa el esquema aislado. La prueba siguió la guía con
-  `sslmode=verify-full` y certificado descargado; falta verificar TLS y el
-  acceso desde Render. Se preparó
+  `sslmode=verify-full` y certificado descargado. Se preparó
   `render.yaml` con Puma, Ruby 3.4.4, variables externas, TLS verificado y
   despliegue automático apagado; depende de un grupo de entorno con el
-  certificado público de Supabase que aún debe configurarse en Render. Se
-  probó `/health` por HTTP en Puma local, no en Render.
-  El usuario informó conexión GitHub/Render y una clave Resend existente con
-  permiso de envío y autorizó el despliegue; no se accedió a la clave ni se
-  desplegó todavía. Tampoco se
-  verificaron TLS del PSDK, una instalación de prueba ni un segundo Windows.
+  certificado público de Supabase configurado por el usuario en Render.
+  El usuario desplegó el commit `9fffcec`; `GET /health` devolvió
+  `{"status":"ok"}` y `GET /v1/leaderboard` devolvió una lista vacía desde
+  PostgreSQL. Ruby PSDK con un bundle público de CA verificó HTTPS hacia Render
+  y recibió un 401 esperado al intentar iniciar sesión con credenciales falsas.
+  Se corrigieron dos incompatibilidades del cliente: la respuesta real de
+  `Net::HTTP` usa `code`, no `status`, y el servidor entrega el vencimiento
+  como `expires_at`. Hay regresiones locales para ambos casos.
+  Falta verificar correo real, flujo gráfico, una instalación de prueba y un
+  segundo Windows.
 - **Verificación local actual:** `bundle exec ruby test/run.rb`, con
-  `TEST_DATABASE_URL` configurada, pasó con 132 pruebas y 951 assertions, sin
+  `TEST_DATABASE_URL` configurada, pasó con 134 pruebas y 959 assertions, sin
   fallos, errores ni skips. Sin PostgreSQL, la suite anterior pasó con 113
   pruebas y 817 assertions. `ruby -c` del runtime PSDK pasó anteriormente para
   seis scripts y el servidor; la sintaxis del nuevo test y `git diff --check`

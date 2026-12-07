@@ -273,9 +273,10 @@ module DungeonCritters
           headers: request_headers(body),
           body: body && JSON.generate(body)
         )
-        return parse_response(response) if response.status.between?(200, 299)
+        status = response.respond_to?(:status) ? response.status.to_i : response.code.to_i
+        return parse_response(response, status) if status.between?(200, 299)
 
-        raise ApiError.new(status: response.status, body: response.body)
+        raise ApiError.new(status: status, body: response.body)
       end
 
       def request_headers(body)
@@ -284,12 +285,12 @@ module DungeonCritters
         headers
       end
 
-      def parse_response(response)
+      def parse_response(response, status)
         return {} if response.body.to_s.empty?
 
         JSON.parse(response.body)
       rescue JSON::ParserError => error
-        raise ApiError.new(status: response.status, body: error.message)
+        raise ApiError.new(status: status, body: error.message)
       end
 
       def install_session_or_cancel(attributes, generation:)
@@ -301,7 +302,7 @@ module DungeonCritters
           access_token: required_token(attributes, 'access_token'),
           refresh_token: required_token(attributes, 'refresh_token'),
           expires_at: attributes['expires_at'],
-          access_expires_at: attributes['access_expires_at'],
+          access_expires_at: attributes['access_expires_at'] || attributes['expires_at'],
           refresh_expires_at: attributes['refresh_expires_at']
         ).freeze
         accepted = @state_mutex.synchronize do

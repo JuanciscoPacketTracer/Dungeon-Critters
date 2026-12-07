@@ -4,6 +4,7 @@ require 'timeout'
 require 'tempfile'
 require_relative '../test_helper'
 require_relative '../support/controlled_transport'
+require_relative '../../server/lib/dungeon_critters_server'
 
 class Scene_Map
   class << self
@@ -158,6 +159,30 @@ class AuthSceneTest < Minitest::Test
     assert_equal ['refresh-1'], transport.revoked_tokens
     refute_includes result.inspect, 'secret-password'
     refute_includes result.inspect, 'refresh-1'
+  end
+
+  def test_automatic_refresh_uses_current_server_session_expiry
+    now = Time.utc(2026, 11, 20)
+    store = DungeonCritters::Server::InMemoryStore.new
+    hasher = Object.new
+    def hasher.verify(password, digest) = password == digest
+    store.users['test-user'] = DungeonCritters::Server::User.new(
+      id: 'test-user', email: 'player@example.com', password_digest: 'test-password',
+      verified_at: now, created_at: now
+    )
+    sessions = DungeonCritters::Server::SessionService.new(store: store, hasher: hasher, clock: -> { now })
+    initial = sessions.login(email: 'player@example.com', password: 'test-password')
+    transport = DungeonCritters::Online::ControlledTransport.new
+    transport.enqueue_response(status: 200, headers: RESPONSE_HEADERS, body: JSON.generate(initial))
+    auth = DungeonCritters::Online::GameAuth.new(transport: transport, clock: -> { now })
+    assert auth.login(email: 'player@example.com', password: 'test-password').wait(2).success?
+    now = Time.parse(initial.fetch('expires_at')) - 59
+    renewed = sessions.renew(refresh_token: initial.fetch('refresh_token'))
+    transport.enqueue_response(status: 200, headers: RESPONSE_HEADERS, body: JSON.generate(renewed))
+
+    auth.update
+    wait_for_requests(transport, 2)
+    assert_equal '/v1/sessions/refresh', transport.requests.last.fetch(:path)
   end
 
   def test_update_starts_automatic_refresh_without_waiting
