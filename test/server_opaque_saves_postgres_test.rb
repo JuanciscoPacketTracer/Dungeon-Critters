@@ -106,6 +106,38 @@ if ENV.key?('TEST_DATABASE_URL')
       end
     end
 
+    def test_isolated_backend_role_has_only_schema_access_and_rls_policies
+      role = "opaque_role_test_#{SecureRandom.hex(12)}"
+      sql, status = Open3.capture2(
+        RbConfig.ruby, File.expand_path('../tools/prepare_isolated_role_sql.rb', __dir__), @schema, role
+      )
+      assert status.success?
+      extra_table = "#{PG::Connection.quote_ident(@schema)}.unexpected_table"
+      @admin.exec("CREATE TABLE #{extra_table} (id integer)")
+      assert_raises(PG::RaiseException) { @admin.exec(sql) }
+      @admin.exec('ROLLBACK')
+      @admin.exec("DROP TABLE #{extra_table}")
+      @admin.exec(sql)
+      created = true
+      table = "#{PG::Connection.quote_ident(@schema)}.users"
+      assert_equal 't', @admin.exec_params('SELECT has_schema_privilege($1, $2, $3) AS allowed', [role, @schema, 'USAGE']).first.fetch('allowed')
+      assert_equal 't', @admin.exec_params('SELECT has_table_privilege($1, $2, $3) AS allowed', [role, table, 'SELECT']).first.fetch('allowed')
+      assert_equal 'f', @admin.exec_params('SELECT has_table_privilege($1, $2, $3) AS allowed', [role, table, 'TRUNCATE']).first.fetch('allowed')
+      assert_equal '8', @admin.exec_params(
+        'SELECT count(*) FROM pg_catalog.pg_class c JOIN pg_catalog.pg_namespace n ON n.oid=c.relnamespace
+         WHERE n.nspname=$1 AND c.relkind=$2 AND c.relrowsecurity', [@schema, 'r']
+      ).first.fetch('count')
+      @admin.exec("SET ROLE #{PG::Connection.quote_ident(role)}")
+      assert_equal '3', @admin.exec("SELECT count(*) FROM #{table}").first.fetch('count')
+      @admin.exec('RESET ROLE')
+    ensure
+      if @admin && created
+        @admin.exec('RESET ROLE')
+        @admin.exec("DROP OWNED BY #{PG::Connection.quote_ident(role)}")
+        @admin.exec("DROP ROLE #{PG::Connection.quote_ident(role)}")
+      end
+    end
+
     def test_concurrent_divergent_uploads_preserve_one_head_and_one_conflict
       @repository.update_profile(@users.fetch('one'), 'PlayerOne', Time.now.utc)
       responses = concurrently { upload(upload_body) }

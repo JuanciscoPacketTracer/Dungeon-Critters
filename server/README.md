@@ -28,6 +28,14 @@ el SQL, verificar que el proyecto de Supabase es el destino autorizado. Todavía
 hay que preparar un rol de aplicación limitado y conexión TLS; no usar la
 cuenta administradora de Supabase en Render.
 
+`ruby tools\prepare_isolated_role_sql.rb` genera SQL para crear el rol
+`dungeon_critters_staging_app` sin contraseña, darle permisos CRUD en el esquema
+y habilitar RLS en sus tablas. La política concede al backend acceso a todas
+las filas; el aislamiento entre cuentas se aplica en la API, no en esa política.
+Configurar la contraseña por un canal seguro separado y comprobar el rol y la
+conexión TLS antes de usar Render. El SQL rechaza un rol ya existente y no
+altera los permisos de las tablas anteriores.
+
 Los tests sustituyen Resend por un doble; no se ha enviado correo real. La
 configuración externa de PostgreSQL, Resend y el dominio debe verificarse antes
 del despliegue. El enlace de verificación contiene el token en el fragmento de

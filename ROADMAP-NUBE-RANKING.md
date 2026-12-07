@@ -128,24 +128,26 @@ aceptación humana:
 - **Servicios:** PostgreSQL 19.0 local está accesible en `127.0.0.1:5433`,
   con la base de prueba `dungeon_critters_test`. El usuario aplicó ambas
   migraciones y confirmó las ocho tablas; las pruebas automatizadas usan
-  esquemas temporales y no modifican esas tablas de `public`. No se aplicó
-  ninguna migración remota. Tras la autorización de staging, Supabase MCP
+  esquemas temporales y no modifican esas tablas de `public`. Supabase MCP
   respondió a consultas de estructura: `public` contiene tablas y datos del
   esquema anterior, incompatible con las migraciones locales. No aplicar
   `001`/`002` encima de ese esquema. El usuario aprobó aislar el esquema nuevo
   con cuentas de prueba nuevas dentro del proyecto de producción. Las herramientas
   disponibles no incluyen `apply_migration`. Se preparó
   `tools/prepare_isolated_staging_sql.rb` para generar la creación transaccional
-  del esquema y sus tablas sin modificar `public`; verificada localmente, pero
-  aún no ejecutada en Supabase. Los permisos del rol de aplicación siguen
-  pendientes. Se preparó
+  del esquema y sus tablas sin modificar `public`; el usuario la ejecutó en
+  Supabase. La inspección remota confirmó ocho tablas vacías y ausencia de
+  permisos para `anon`, `authenticated` y `service_role`. Supabase advierte
+  que las tablas no tienen RLS: no se observó acceso de esos roles, pero falta
+  RLS como defensa adicional. `tools/prepare_isolated_role_sql.rb` prepara RLS
+  y un rol limitado; está probado localmente, pero no aplicado en Supabase. Se preparó
   `render.yaml` con Puma, Ruby 3.4.4, variables externas y despliegue
   automático apagado; se probó `/health` por HTTP en Puma local, no en Render.
   El usuario informó conexión GitHub/Render y una clave Resend existente con
   permiso de envío; no se accedió a la clave ni se desplegó. Tampoco se
   verificaron TLS del PSDK, una instalación de prueba ni un segundo Windows.
 - **Verificación local actual:** `bundle exec ruby test/run.rb`, con
-  `TEST_DATABASE_URL` configurada, pasó con 127 pruebas y 921 assertions, sin
+  `TEST_DATABASE_URL` configurada, pasó con 128 pruebas y 928 assertions, sin
   fallos, errores ni skips. Sin PostgreSQL, la suite anterior pasó con 113
   pruebas y 817 assertions. `ruby -c` del runtime PSDK pasó anteriormente para
   seis scripts y el servidor; la sintaxis del nuevo test y `git diff --check`
