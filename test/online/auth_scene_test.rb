@@ -22,17 +22,41 @@ class Scene_Map
 end
 
 module Input
+  module Keyboard
+    LShift = :left_shift
+    RShift = :right_shift
+    F2 = :f2
+
+    def self.press?(_key) = false
+  end
+
+  def self.get_text = nil
+  def self.clear; end
+  def self.trigger?(_key) = false
 end
 
 module UI
   class Window
-    Text = Struct.new(:text)
+    Text = Struct.new(:text, :x, :y, :width, :height) do
+      attr_reader :multiline_updates
 
-    def initialize(*_args)
+      def multiline_text=(value)
+        @multiline_updates = @multiline_updates.to_i + 1
+        self.text = value
+      end
+    end
+    attr_reader :width, :height, :texts
+
+    def initialize(_viewport, _x, _y, width, height)
+      @width = width
+      @height = height
+      @texts = []
     end
 
-    def add_text(*_args)
-      Text.new
+    def window_builder = [16, 16, 8, 8, 16, 8]
+
+    def add_text(x, y, width, height, text)
+      Text.new(text, x, y, width, height).tap { |entry| @texts << entry }
     end
   end
 end
@@ -53,6 +77,94 @@ require_relative '../../scripts/00001 Online/00001 AuthScene'
 
 class AuthSceneTest < Minitest::Test
   RESPONSE_HEADERS = { 'Content-Type' => 'application/json' }.freeze
+
+  def test_shift_does_not_cancel_or_change_mode_while_entering_email
+    auth = DungeonCritters::Online::GameAuth.new(transport: DungeonCritters::Online::ControlledTransport.new)
+    DungeonCritters::Online::GameAuthRuntime.configure(auth)
+    scene = DungeonCritters::Online::GameAuthScene.new
+    Input::Keyboard.stub(:press?, ->(key) { key == Input::Keyboard::LShift }) do
+      Input.stub(:trigger?, ->(key) { key == :B }) { scene.update_inputs }
+    end
+    assert_equal :login, scene.instance_variable_get(:@mode)
+    refute_equal false, scene.instance_variable_get(:@running)
+
+    Input.stub(:get_text, '@') { scene.update_inputs }
+    assert_equal '@', scene.instance_variable_get(:@form).email
+
+    Input::Keyboard.stub(:press?, ->(key) { key == Input::Keyboard::RShift }) do
+      Input.stub(:trigger?, ->(key) { key == :Y }) { scene.update_inputs }
+    end
+    assert_equal :login, scene.instance_variable_get(:@mode)
+  ensure
+    DungeonCritters::Online::GameAuthRuntime.clear_configuration
+  end
+
+  def test_account_window_contains_all_text_surfaces
+    auth = DungeonCritters::Online::GameAuth.new(transport: DungeonCritters::Online::ControlledTransport.new)
+    DungeonCritters::Online::GameAuthRuntime.configure(auth)
+    scene = DungeonCritters::Online::GameAuthScene.new
+    scene.send(:create_graphics)
+    window = scene.instance_variable_get(:@window)
+    builder = window.window_builder
+    content_width = window.width - builder[4] - builder[-2]
+    content_height = window.height - builder[5] - builder[-1]
+
+    window.texts.each do |text|
+      assert_operator text.x + text.width, :<=, content_width
+      assert_operator text.y + text.height, :<=, content_height
+    end
+  ensure
+    DungeonCritters::Online::GameAuthRuntime.clear_configuration
+  end
+
+  def test_status_is_wrapped_and_updated_only_when_it_changes
+    DungeonCritters::Online::GameAuthRuntime.clear_configuration
+    scene = DungeonCritters::Online::GameAuthScene.new
+    scene.send(:create_graphics)
+    scene.instance_variable_set(:@status, +'Estado inicial')
+    text = scene.instance_variable_get(:@status_text)
+
+    2.times { scene.update_graphics }
+    assert_equal 1, text.multiline_updates
+    scene.instance_variable_get(:@status).replace('Estado actualizado')
+    scene.update_graphics
+    assert_equal 2, text.multiline_updates
+    assert_equal 'Estado actualizado', text.text
+  end
+
+  def test_cancel_still_closes_account_without_shift
+    DungeonCritters::Online::GameAuthRuntime.clear_configuration
+    scene = DungeonCritters::Online::GameAuthScene.new
+
+    Input.stub(:trigger?, ->(key) { key == :B }) { scene.update_inputs }
+
+    assert_equal false, scene.instance_variable_get(:@running)
+  end
+
+  def test_escape_text_event_closes_account
+    DungeonCritters::Online::GameAuthRuntime.clear_configuration
+    scene = DungeonCritters::Online::GameAuthScene.new
+
+    Input.stub(:get_text, "\e") { scene.update_inputs }
+
+    assert_equal false, scene.instance_variable_get(:@running)
+  end
+
+  def test_f2_switches_registration_mode_once_per_press
+    auth = DungeonCritters::Online::GameAuth.new(transport: DungeonCritters::Online::ControlledTransport.new)
+    DungeonCritters::Online::GameAuthRuntime.configure(auth)
+    scene = DungeonCritters::Online::GameAuthScene.new
+
+    Input::Keyboard.stub(:press?, ->(key) { key == Input::Keyboard::F2 }) do
+      2.times { scene.update_inputs }
+    end
+    assert_equal :register, scene.instance_variable_get(:@mode)
+    scene.update_inputs
+    Input::Keyboard.stub(:press?, ->(key) { key == Input::Keyboard::F2 }) { scene.update_inputs }
+    assert_equal :login, scene.instance_variable_get(:@mode)
+  ensure
+    DungeonCritters::Online::GameAuthRuntime.clear_configuration
+  end
 
   def test_login_form_masks_password_and_does_not_inspect_it
     form = DungeonCritters::Online::LoginForm.new

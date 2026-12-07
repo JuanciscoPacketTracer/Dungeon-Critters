@@ -2,6 +2,12 @@
 
 module DungeonCritters
   module Online
+    module TextInputControls
+      def self.shift_pressed?
+        Input::Keyboard.press?(Input::Keyboard::LShift) || Input::Keyboard.press?(Input::Keyboard::RShift)
+      end
+    end
+
     class LoginForm
       attr_reader :email, :password, :field
 
@@ -79,6 +85,7 @@ module DungeonCritters
                      :login
                    end
           @operation_pending = false
+          @f2_pressed = false
         end
 
         def update
@@ -89,11 +96,18 @@ module DungeonCritters
         end
 
         def update_inputs
+          f2_pressed = Input::Keyboard.press?(Input::Keyboard::F2)
+          f2_triggered = f2_pressed && !@f2_pressed
+          @f2_pressed = f2_pressed
           if (text = Input.get_text)
             Input.clear
+            if text.include?("\e")
+              cancel
+              return false
+            end
             @form.input(text) if %i[login register].include?(@mode) && !@operation_pending
           end
-          if Input.trigger?(:B)
+          if Input.trigger?(:B) && !TextInputControls.shift_pressed?
             cancel
             return false
           end
@@ -101,7 +115,9 @@ module DungeonCritters
             CloudSaveRuntime.retry_pending
           end
           if %i[login register].include?(@mode)
-            toggle_mode if Input.trigger?(:Y) && !@operation_pending
+            if !@operation_pending && (f2_triggered || (Input.trigger?(:Y) && !TextInputControls.shift_pressed?))
+              toggle_mode
+            end
             @form.toggle_field if Input.trigger?(:UP) || Input.trigger?(:DOWN)
             @mode == :register ? submit_registration : submit_login if @form.submit?
           elsif @mode == :logout && Input.trigger?(:A)
@@ -117,11 +133,18 @@ module DungeonCritters
           end
           @email_text.text = "Correo: #{@form.email}" if @email_text
           @password_text.text = "Contraseña: #{@form.masked_password}" if @password_text
-          @mode_text.text = @mode == :register ? 'Registro (Y: iniciar sesión)' : 'Inicio de sesión (Y: registro)' if @mode_text
-          @status_text.text = @status if @status_text
+          @mode_text.text = @mode == :register ? 'Registro (F2 / Y: iniciar sesión)' : 'Inicio de sesión (F2 / Y: registro)' if @mode_text
+          if @status_text && @displayed_status != @status
+            @status_text.multiline_text = @status
+            @displayed_status = @status.dup
+          end
           if @cloud_status_text && defined?(CloudSaveRuntime) && CloudSaveRuntime.api_available?
             retry_hint = CloudSaveRuntime.configured? ? ' (X: reintentar)' : ''
-            @cloud_status_text.text = "Nube: #{CloudSaveRuntime.status}#{retry_hint}"
+            cloud_status = "Nube: #{CloudSaveRuntime.status}#{retry_hint}"
+            if @displayed_cloud_status != cloud_status
+              @cloud_status_text.multiline_text = cloud_status
+              @displayed_cloud_status = cloud_status
+            end
           end
         end
 
@@ -135,12 +158,15 @@ module DungeonCritters
 
         def create_graphics
           create_viewport
-          @window = UI::Window.new(@viewport, 16, 48, 288, 144)
-          @mode_text = @window.add_text(8, 0, 272, 16, '') if @configured && @mode != :logout
-          @email_text = @window.add_text(8, 24, 272, 16, '')
-          @password_text = @window.add_text(8, 48, 272, 16, '')
-          @status_text = @window.add_text(8, 72, 272, 40, '')
-          @cloud_status_text = @window.add_text(8, 120, 272, 16, '')
+          @window = UI::Window.new(@viewport, 16, 12, 288, 216)
+          builder = @window.window_builder
+          width = @window.width - builder[4] - builder[-2]
+          @mode_text = @window.add_text(0, 0, width, 16, '') if @configured && @mode != :logout
+          @email_text = @window.add_text(0, 22, width, 16, '')
+          @password_text = @window.add_text(0, 44, width, 16, '')
+          @status_text = @window.add_text(0, 68, width, 48, '')
+          @cloud_status_text = @window.add_text(0, 120, width, 48, '')
+          @window.add_text(0, 172, width, 16, 'Enter: continuar | Esc: volver')
         end
 
         def toggle_mode
@@ -213,7 +239,7 @@ module DungeonCritters
         end
 
         def cancel
-          GameAuthRuntime.cancel_pending_operations
+          GameAuthRuntime.cancel_pending_operations if GameAuthRuntime.configured?
           @form.clear_password
           @running = false
         end

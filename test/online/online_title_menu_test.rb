@@ -125,6 +125,15 @@ class Scene_Title < GamePlay::BaseCleanUpdate
 end
 
 module Input
+  unless const_defined?(:Keyboard, false)
+    module Keyboard
+      LShift = :left_shift
+      RShift = :right_shift
+
+      def self.press?(_key) = false
+    end
+  end
+
   class << self
     attr_accessor :online_title_test_key
 

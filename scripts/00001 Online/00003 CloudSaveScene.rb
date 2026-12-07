@@ -63,6 +63,10 @@ module DungeonCritters
         def update_inputs
           if (text = Input.get_text)
             Input.clear
+            if text.include?("\e")
+              @running = false
+              return false
+            end
             if @ready && !@operation && !@saving
               @alias_name = +'' unless @editing_alias
               @editing_alias = true
@@ -71,7 +75,7 @@ module DungeonCritters
               end
             end
           end
-          if Input.trigger?(:B)
+          if Input.trigger?(:B) && !TextInputControls.shift_pressed?
             @running = false
             return false
           end
