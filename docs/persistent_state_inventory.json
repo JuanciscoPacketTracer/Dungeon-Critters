@@ -1,6 +1,20 @@
 {
   "schema_version": 1,
   "purpose": "Inventory of PSDK local persistence that defines the safe JSON boundary. It does not enable remote restoration.",
+  "local_save_audit": {
+    "scope": "Primary Saves/Critter_Party-* files in the current checkout; excludes .bak files.",
+    "method": "Read-only aggregate inspection with the PSDK Ruby 3.0.6 runtime and --disable-gems; no keys, values, or file names were emitted.",
+    "primary_saves": 6,
+    "inspected": 6,
+    "unavailable": 0,
+    "results": {
+      "self-variables": "Absent in all six inspected saves.",
+      "user-data": "All observed values were nil, empty hashes, or empty arrays. This is default-like for these saves only; arbitrary keys remain unsupported.",
+      "nuzlocke-state": "All six match the declared defaults: two empty arrays, false, and a GameState reference.",
+      "berry-state": "Every save contains two nonempty event records, each an eight-value array with nonzero fields; this is active persistent state, not an empty default."
+    },
+    "decision": "Keep all four entries gated by their existing adapter requirements. The berry records must not be dropped or uploaded until a validated adapter is implemented."
+  },
   "entries": [
     {
       "id": "local-marshal-save",
