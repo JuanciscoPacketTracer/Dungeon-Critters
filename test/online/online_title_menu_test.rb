@@ -31,12 +31,40 @@ unless defined?(SpriteStack)
       @texts << text
       text
     end
+
   end
 end
 
 module UI
   class TitleControls < SpriteStack
     attr_reader :added_texts
+    attr_reader :index, :play_bg, :credit_bg
+
+    TestSprite = Struct.new(:visible, :width, :ox, :shader, :hovered) do
+      def mouse_in? = hovered
+    end
+
+    def add_sprite(*_arguments)
+      TestSprite.new(true, 100)
+    end
+
+    def initialize(viewport)
+      super
+      @play_bg = add_sprite
+      @credit_bg = add_sprite
+      @shader = Object.new
+      self.index = 0
+    end
+
+    def index=(index)
+      @index = index
+      @play_bg.visible = index == 0
+      @credit_bg.visible = index == 1
+    end
+
+    def done?
+      true
+    end
 
     def add_text(*arguments)
       (@added_texts ||= []) << arguments
@@ -51,21 +79,37 @@ class Scene_Title < GamePlay::BaseCleanUpdate
 
   def initialize
     @current_state = :title_animation
-    @title_controls = Struct.new(:ready) do
-      def done?
-        ready
-      end
-    end.new(true)
+    @title_controls = UI::TitleControls.new(nil)
     @scene_calls = []
   end
 
   def update_inputs
-    :original
+    return false unless @title_controls&.done?
+    return :original unless @current_state == :title_animation
+
+    action_a if Input.trigger?(:A)
+    action_up if Input.trigger?(:UP)
+    action_down if Input.trigger?(:DOWN)
+    false
   end
 
   def call_scene(scene)
     @scene_calls << scene
   end
+
+  def action_a
+    @scene_calls << (@title_controls.index == 0 ? :play : :credits)
+  end
+
+  def action_down
+    @title_controls.index = 1 if @title_controls.index == 0
+  end
+
+  def action_up
+    @title_controls.index = 0 if @title_controls.index == 1
+  end
+
+  def play_cursor_se; end
 end
 
 module Input
@@ -75,6 +119,12 @@ module Input
     def trigger?(key)
       online_title_test_key == key
     end
+  end
+end
+
+module Mouse
+  def self.trigger?(key)
+    Input.online_title_test_key == key
   end
 end
 
@@ -88,30 +138,63 @@ class OnlineTitleMenuTest < Minitest::Test
   def test_title_controls_advertise_the_online_hub
     controls = UI::TitleControls.new(nil)
 
-    assert_equal 'X: Cuenta y nube', controls.added_texts.last.fetch(4)
+    assert_equal 'Cuenta y nube', controls.added_texts.last.fetch(4)
   end
 
-  def test_x_opens_online_hub_after_title_controls_finish
-    Input.online_title_test_key = :X
+  def test_title_navigation_and_confirmation_open_online_hub
     scene = Scene_Title.new
+    controls = scene.title_controls
 
-    assert_equal false, scene.update_inputs
+    Input.online_title_test_key = :DOWN
+    scene.update_inputs
+    assert_equal 1, controls.index
+    scene.update_inputs
+    assert_equal 2, controls.index
+    assert controls.online_bg.visible
+    Input.online_title_test_key = :A
+    scene.update_inputs
     assert_equal [DungeonCritters::Online::OnlineHubScene], scene.scene_calls
+    Input.online_title_test_key = :UP
+    scene.update_inputs
+    assert_equal 1, controls.index
+    Input.online_title_test_key = :A
+    scene.update_inputs
+    Input.online_title_test_key = :UP
+    scene.update_inputs
+    Input.online_title_test_key = :A
+    scene.update_inputs
+    assert_equal [DungeonCritters::Online::OnlineHubScene, :credits, :play], scene.scene_calls
   ensure
     Input.online_title_test_key = nil
   end
 
-  def test_title_shortcut_leaves_other_title_states_untouched
-    Input.online_title_test_key = :X
+  def test_mouse_can_select_and_open_all_three_title_options
     scene = Scene_Title.new
-    scene.current_state = :title_animation
-    scene.title_controls = Struct.new(:ready) do
-      def done?
-        ready
-      end
-    end.new(false)
+    controls = scene.title_controls
+    controls.online_bg.hovered = true
+    scene.update_mouse(true)
+    assert_equal 2, controls.index
+    Input.online_title_test_key = :LEFT
+    scene.update_mouse(false)
+    assert_equal [DungeonCritters::Online::OnlineHubScene], scene.scene_calls
+    controls.online_bg.hovered = false
+    controls.play_bg.hovered = true
+    scene.update_mouse(true)
+    assert_equal 0, controls.index
+    scene.update_mouse(false)
+    assert_equal [DungeonCritters::Online::OnlineHubScene, :play], scene.scene_calls
+  ensure
+    Input.online_title_test_key = nil
+  end
 
-    assert_equal :original, scene.update_inputs
+  def test_title_waits_until_animation_completes
+    scene = Scene_Title.new
+    scene.title_controls.index = 2
+    scene.title_controls.define_singleton_method(:done?) { false }
+    Input.online_title_test_key = :A
+
+    scene.update_inputs
+
     assert_empty scene.scene_calls
   ensure
     Input.online_title_test_key = nil

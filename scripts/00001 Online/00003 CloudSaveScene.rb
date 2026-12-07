@@ -424,24 +424,72 @@ module DungeonCritters
     end
 
     if defined?(UI::TitleControls)
-      module OnlineTitlePrompt
+      module OnlineTitleControls
+        attr_reader :online_bg
+
         def initialize(viewport)
           super
-          add_text(160, 218, 0, 20, 'X: Cuenta y nube', 1, 1, color: 9)
+          @online_bg = add_sprite(160, 216, 'shader_bg')
+          @online_bg.ox = @online_bg.width / 2
+          @online_bg.shader = @shader
+          add_text(160, 218, 0, 24, 'Cuenta y nube', 1, 1, color: 9)
+          @online_bg.visible = false
+        end
+
+        def index=(index)
+          super
+          @online_bg.visible = index == 2 if @online_bg
         end
       end
-      UI::TitleControls.prepend(OnlineTitlePrompt) unless UI::TitleControls.ancestors.include?(OnlineTitlePrompt)
+      UI::TitleControls.prepend(OnlineTitleControls) unless UI::TitleControls.ancestors.include?(OnlineTitleControls)
     end
 
     if defined?(Scene_Title)
       module OnlineTitleSceneEntry
-        def update_inputs
-          if @current_state == :title_animation && @title_controls&.done? && Input.trigger?(:X)
-            call_scene(DungeonCritters::Online::OnlineHubScene)
-            return false
+        def update_mouse(moved)
+          return unless @title_controls
+
+          buttons = [@title_controls.play_bg, @title_controls.credit_bg, @title_controls.online_bg]
+          hovered_index = buttons.index(&:mouse_in?)
+          return unless hovered_index
+
+          if moved
+            if @title_controls.index != hovered_index
+              play_cursor_se
+              @title_controls.index = hovered_index
+            end
+          elsif Mouse.trigger?(:LEFT)
+            @title_controls.index = hovered_index
+            action_a
           end
+        end
+
+        private
+
+        def action_a
+          return call_scene(DungeonCritters::Online::OnlineHubScene) if @title_controls.index == 2
 
           super
+        end
+
+        def action_down
+          if @title_controls.index == 1
+            play_cursor_se
+            @title_controls.index = 2
+          elsif @title_controls.index == 2
+            play_buzzer_se
+          else
+            super
+          end
+        end
+
+        def action_up
+          if @title_controls.index == 2
+            play_cursor_se
+            @title_controls.index = 1
+          else
+            super
+          end
         end
       end
       Scene_Title.prepend(OnlineTitleSceneEntry) unless Scene_Title.ancestors.include?(OnlineTitleSceneEntry)

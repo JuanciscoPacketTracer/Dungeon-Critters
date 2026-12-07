@@ -77,6 +77,9 @@ además de un hub en título, accesos directos desde pausa y una acción para
 avanzar desde una rama local en conflicto. Esto no equivale a despliegue ni a
 aceptación humana:
 
+- **Acceso desde título:** se sustituyó el atajo X por la opción seleccionable
+  `Cuenta y nube`, con navegación y confirmación del menú original. Las
+  pruebas headless cubren teclado y ratón; falta probarla en el juego gráfico.
 - **API/migración:** `server/config.ru` monta la API opaca sobre la API de
   cuentas. Hay endpoints de perfil privado, slots, versiones, descarga y
   ranking, más una migración PostgreSQL. La retención de accepted versions
@@ -158,7 +161,7 @@ aceptación humana:
   Falta verificar correo real, flujo gráfico, una instalación de prueba y un
   segundo Windows.
 - **Verificación local actual:** `bundle exec ruby test/run.rb`, con
-  `TEST_DATABASE_URL` configurada, pasó con 134 pruebas y 959 assertions, sin
+  `TEST_DATABASE_URL` configurada, pasó con 134 pruebas y 964 assertions, sin
   fallos, errores ni skips. Sin PostgreSQL, la suite anterior pasó con 113
   pruebas y 817 assertions. `ruby -c` del runtime PSDK pasó anteriormente para
   seis scripts y el servidor; la sintaxis del nuevo test y `git diff --check`
