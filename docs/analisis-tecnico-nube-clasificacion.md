@@ -1,6 +1,13 @@
 # Análisis técnico y plan de implementación: guardado en la nube y clasificación
 
-> **Estado:** propuesta de diseño basada en una revisión estática del repositorio. No se ha comprobado el funcionamiento de un servidor externo ni se han realizado pruebas de integración.
+> **Estado:** antecedente del enfoque estructurado/derivado por servidor,
+> supersedido por [`ROADMAP-NUBE-RANKING.md`](../ROADMAP-NUBE-RANKING.md).
+> Consultar solo para evaluar el diseño anterior; los requisitos activos están
+> en el roadmap vigente.
+
+> **Contexto original:** propuesta de diseño basada en una revisión estática
+> del repositorio; no se comprobó el funcionamiento de un servidor externo ni
+> se realizaron pruebas de integración.
 
 ## 1. Objetivo
 

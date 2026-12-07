@@ -24,6 +24,8 @@ module DungeonCritters
 
       def record_confirmed_snapshot(filename, save_data)
         @confirmed_snapshot = Snapshot.new(filename: filename.dup.freeze, data: save_data.dup.freeze).freeze
+        DungeonCritters::Online::CloudSaveRuntime.enqueue_confirmed_snapshot(@confirmed_snapshot) if
+          defined?(DungeonCritters::Online::CloudSaveRuntime)
       end
 
       def next_confirmed_snapshot

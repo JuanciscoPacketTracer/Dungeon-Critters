@@ -780,6 +780,7 @@ module DungeonCritters
       def update
         result = super
         GameAuthRuntime.update
+        CloudSaveRuntime.update if defined?(CloudSaveRuntime)
         result
       end
     end

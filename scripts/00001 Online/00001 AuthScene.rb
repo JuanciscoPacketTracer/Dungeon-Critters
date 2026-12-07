@@ -84,6 +84,7 @@ module DungeonCritters
         def update
           result = super
           GameAuthRuntime.update
+          CloudSaveRuntime.update if defined?(CloudSaveRuntime)
           result
         end
 
@@ -95,6 +96,9 @@ module DungeonCritters
           if Input.trigger?(:B)
             cancel
             return false
+          end
+          if Input.trigger?(:X) && defined?(CloudSaveRuntime) && CloudSaveRuntime.configured?
+            CloudSaveRuntime.retry_pending
           end
           if @mode == :login
             @form.toggle_field if Input.trigger?(:UP) || Input.trigger?(:DOWN)
@@ -113,6 +117,10 @@ module DungeonCritters
           @email_text.text = "Correo: #{@form.email}" if @email_text
           @password_text.text = "Contraseña: #{@form.masked_password}" if @password_text
           @status_text.text = @status if @status_text
+          if @cloud_status_text && defined?(CloudSaveRuntime) && CloudSaveRuntime.api_available?
+            retry_hint = CloudSaveRuntime.configured? ? ' (X: reintentar)' : ''
+            @cloud_status_text.text = "Nube: #{CloudSaveRuntime.status}#{retry_hint}"
+          end
         end
 
         def configuration_status
@@ -129,6 +137,7 @@ module DungeonCritters
           @email_text = @window.add_text(8, 8, 272, 16, '')
           @password_text = @window.add_text(8, 32, 272, 16, '')
           @status_text = @window.add_text(8, 72, 272, 32, '')
+          @cloud_status_text = @window.add_text(8, 104, 272, 16, '')
           Input.open_virtual_keyboard if @configured
         end
 

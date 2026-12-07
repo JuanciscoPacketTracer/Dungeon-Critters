@@ -8,6 +8,13 @@ Issues are tracked in this repository's GitHub Issues. See `docs/agents/issue-tr
 
 Uses a single-context domain-doc layout. See `docs/agents/domain.md`.
 
+### Cloud saves and ranking
+
+Before planning or implementing save upload, restore, or leaderboard work, read
+`ROADMAP-NUBE-RANKING.md`. Consult
+`docs/archive/ROADMAP-NUBE-RANKING-ESTRUCTURADO-ANTERIOR.md` only when
+explicitly evaluating that former approach.
+
 ## Autonomous issue execution
 
 Agents are expected to work autonomously to complete assigned GitHub issues and their acceptance criteria.

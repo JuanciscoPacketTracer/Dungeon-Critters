@@ -67,7 +67,7 @@ class LeaderboardMenuTest < Minitest::Test
   end
 
   def test_registers_a_conditional_public_ranking_action
-    action, condition = GamePlay::Menu.registered_buttons.last
+    action, condition = GamePlay::Menu.registered_buttons.find { |registered_action, _condition| registered_action == :open_leaderboard }
 
     assert_equal :open_leaderboard, action
     refute condition.call
@@ -100,5 +100,20 @@ class LeaderboardMenuTest < Minitest::Test
 
     assert scene.screen.ready?
     assert_empty scene.screen.rows
+  end
+
+  def test_scene_marks_the_authenticated_player_row
+    scene = DungeonCritters::Online::LeaderboardScene.new(DungeonCritters::Online::ControlledAsyncTransport.new)
+    row = {
+      position: 2,
+      alias: 'Luna_7',
+      medals: 8,
+      species_caught: 42,
+      play_time: '01:02:03',
+      accepted_at: '2026-11-20T21:04:05Z',
+      is_self: true
+    }
+
+    assert_includes scene.send(:row_text, row), '2. * Luna_7'
   end
 end

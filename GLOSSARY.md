@@ -13,6 +13,16 @@ An immutable, server-identified snapshot in a cloud slot
  cloud slot.
 _Avoid_: cloud save, queued overwrite
 
+**Opaque save payload**:
+The exact bytes of a local PSDK save stored by the cloud API without parsing
+or deserializing them.
+_Avoid_: validated cloud save
+
+**Client-declared score**:
+Ranking values submitted by the game client and checked for shape, but not
+verified against the save payload or actual game progress.
+_Avoid_: verified score
+
 ## Casual ranking
 
 **Leaderboard entry**:

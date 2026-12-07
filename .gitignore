@@ -1,2 +1,4 @@
 /audio/
 lib/
+!server/lib/
+!server/lib/dungeon_critters_server.rb

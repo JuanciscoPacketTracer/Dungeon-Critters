@@ -25,7 +25,8 @@ class LeaderboardScreenTest < Minitest::Test
             'medals' => 8,
             'species_caught' => 42,
             'play_time_seconds' => 3723,
-            'accepted_at' => '2026-11-20T21:04:05Z'
+            'accepted_at' => '2026-11-20T21:04:05Z',
+            'is_self' => true
           }
         ],
         'next_cursor' => nil
@@ -45,7 +46,8 @@ class LeaderboardScreenTest < Minitest::Test
           medals: 8,
           species_caught: 42,
           play_time: '01:02:03',
-          accepted_at: '2026-11-20T21:04:05Z'
+          accepted_at: '2026-11-20T21:04:05Z',
+          is_self: true
         }
       ],
       screen.rows
@@ -53,6 +55,37 @@ class LeaderboardScreenTest < Minitest::Test
     assert_equal '/v1/leaderboard?limit=20', transport.requests.first[:path]
     assert_equal({ 'Accept' => 'application/json' }, transport.requests.first[:headers])
     assert_nil screen.next_cursor
+  end
+
+  def test_sends_optional_session_headers_and_marks_own_row
+    transport.enqueue_response(
+      status: 200,
+      headers: {},
+      body: JSON.generate(
+        'items' => [
+          {
+            'position' => 1,
+            'alias' => 'Luna_7',
+            'medals' => 8,
+            'species_caught' => 42,
+            'play_time_seconds' => 3723,
+            'accepted_at' => '2026-11-20T21:04:05Z',
+            'is_self' => true
+          }
+        ],
+        'next_cursor' => nil
+      )
+    )
+    screen = DungeonCritters::Online::LeaderboardScreen.new(
+      transport,
+      authorization_headers: -> { { 'Authorization' => 'Bearer current-session' } }
+    )
+
+    screen.start_load
+    screen.update
+
+    assert_equal 'Bearer current-session', transport.requests.first[:headers].fetch('Authorization')
+    assert screen.rows.first.fetch(:is_self)
   end
 
   def test_handles_an_empty_public_ranking
