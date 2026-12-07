@@ -146,10 +146,13 @@ aceptación humana:
   que el rol se conecta y usa el esquema aislado. La prueba siguió la guía con
   `sslmode=verify-full` y certificado descargado; falta verificar TLS y el
   acceso desde Render. Se preparó
-  `render.yaml` con Puma, Ruby 3.4.4, variables externas y despliegue
-  automático apagado; se probó `/health` por HTTP en Puma local, no en Render.
+  `render.yaml` con Puma, Ruby 3.4.4, variables externas, TLS verificado y
+  despliegue automático apagado; depende de un grupo de entorno con el
+  certificado público de Supabase que aún debe configurarse en Render. Se
+  probó `/health` por HTTP en Puma local, no en Render.
   El usuario informó conexión GitHub/Render y una clave Resend existente con
-  permiso de envío; no se accedió a la clave ni se desplegó. Tampoco se
+  permiso de envío y autorizó el despliegue; no se accedió a la clave ni se
+  desplegó todavía. Tampoco se
   verificaron TLS del PSDK, una instalación de prueba ni un segundo Windows.
 - **Verificación local actual:** `bundle exec ruby test/run.rb`, con
   `TEST_DATABASE_URL` configurada, pasó con 132 pruebas y 951 assertions, sin

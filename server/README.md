@@ -12,9 +12,13 @@ verificado. Los secretos se configuran fuera del repositorio y no se escriben
 en logs.
 
 `render.yaml` prepara el servicio Free de staging con Ruby 3.4.4, Puma y
-despliegues automáticos desactivados. Antes de desplegar, configurar las
-variables secretas en Render y asegurar que la conexión a la base use el
-esquema aislado aprobado; no aplicar las migraciones a `public` existente.
+despliegues automáticos desactivados. Requiere el grupo de entorno existente
+`dungeon-critters-staging-ca` con el certificado público de Supabase como
+archivo `supabase-ca.cer`. El cliente PostgreSQL exige `verify-full` y utiliza
+el certificado en `/etc/secrets/supabase-ca.cer`. En Render se configuran el
+host del pooler de sesión, el usuario limitado y su contraseña mediante
+`PGHOST`, `PGUSER` y `PGPASSWORD`; la URI sin credenciales deja que libpq lea
+esas variables. No aplicar las migraciones a `public` existente.
 El manifiesto no ejecuta migraciones ni garantiza que los recorridos de cuenta
 estén listos. Para correo de prueba restringido al titular de Resend, se puede
 usar `onboarding@resend.dev`; otros destinatarios requieren un dominio propio

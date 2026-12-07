@@ -9,10 +9,26 @@ services:
     autoDeployTrigger: 'off'
     envVars:
       - key: DATABASE_URL
+        value: postgresql:///postgres
+      - key: PGHOST
         sync: false
+      - key: PGUSER
+        sync: false
+      - key: PGPASSWORD
+        sync: false
+      - key: PGPORT
+        value: '5432'
+      - key: PGSSLMODE
+        value: verify-full
+      - key: PGSSLROOTCERT
+        value: /etc/secrets/supabase-ca.cer
       - key: RESEND_API_KEY
         sync: false
       - key: RESEND_FROM_EMAIL
         sync: false
       - key: PUBLIC_API_URL
-        sync: false
+        fromService:
+          name: dungeon-critters-staging
+          type: web
+          envVarKey: RENDER_EXTERNAL_URL
+      - fromGroup: dungeon-critters-staging-ca
