@@ -73,74 +73,92 @@ module DungeonCritters
         @verifications = {}
       end
 
-      class PostgresStore < InMemoryStore
-        def initialize(url)
-          require 'pg'
-          @connection = PG.connect(url)
-          super()
-          load_rows
-        rescue LoadError => e
-          raise ConfigurationError, "pg is required: #{e.message}"
-        end
-
-        def transaction
-          @connection.transaction { super { yield self }.tap { persist } }
-        end
-
-        private
-
-        def load_rows
-          @connection.exec('SELECT id, email, password_digest, verified_at, created_at FROM users').each do |row|
-            @users[row['id']] = User.new(id: row['id'], email: row['email'], password_digest: row['password_digest'],
-                                         verified_at: time(row['verified_at']), created_at: time(row['created_at']))
-          end
-          @connection.exec('SELECT id, user_id, token_digest, expires_at, revoked_at, created_at FROM sessions').each do |row|
-            @sessions[row['id']] = Session.new(id: row['id'], user_id: row['user_id'],
-              access_token_digest: row['access_token_digest'], refresh_token_digest: row['refresh_token_digest'],
-              expires_at: time(row['expires_at']), revoked_at: time(row['revoked_at']), created_at: time(row['created_at']))
-          end
-          @connection.exec('SELECT user_id, token_digest, expires_at, used_at FROM email_verifications').each do |row|
-            @verifications[row['token_digest']] = Verification.new(user_id: row['user_id'],
-              token_digest: row['token_digest'], expires_at: time(row['expires_at']), used_at: time(row['used_at']))
-          end
-        end
-
-        def persist
-          @users.each_value do |user|
-            @connection.exec_params(
-              'INSERT INTO users (id, email, password_digest, verified_at, created_at) VALUES ($1,$2,$3,$4,$5)
-               ON CONFLICT (id) DO UPDATE SET email=$2, password_digest=$3, verified_at=$4',
-              [user.id, user.email, user.password_digest, user.verified_at, user.created_at]
-            )
-          end
-          @sessions.each_value do |session|
-            @connection.exec_params(
-              'INSERT INTO sessions (id, user_id, access_token_digest, refresh_token_digest, expires_at, revoked_at, created_at)
-               VALUES ($1,$2,$3,$4,$5,$6,$7) ON CONFLICT (id) DO UPDATE SET revoked_at=$6, expires_at=$5',
-              [session.id, session.user_id, session.access_token_digest, session.refresh_token_digest,
-               session.expires_at, session.revoked_at, session.created_at]
-            )
-          end
-          @verifications.each_value do |verification|
-            @connection.exec_params(
-              'INSERT INTO email_verifications (token_digest, user_id, expires_at, used_at) VALUES ($1,$2,$3,$4)
-               ON CONFLICT (token_digest) DO UPDATE SET used_at=$4',
-              [verification.token_digest, verification.user_id, verification.expires_at, verification.used_at]
-            )
-          end
-        end
-
-        def time(value)
-          value && Time.parse(value.to_s)
-        end
-      end
-
       def transaction
         snapshot = Marshal.dump([@users, @sessions, @verifications])
         yield self
       rescue StandardError
         @users, @sessions, @verifications = Marshal.load(snapshot)
         raise
+      end
+    end
+
+    class PostgresStore < InMemoryStore
+      def initialize(url)
+        require 'pg'
+        @database_url = url
+        @mutex = Mutex.new
+        super()
+        PG.connect(@database_url) { |connection| load_rows(connection) }
+      rescue LoadError => e
+        raise ConfigurationError, "pg is required: #{e.message}"
+      end
+
+      def transaction
+        @mutex.synchronize do
+          PG.connect(@database_url) do |connection|
+            connection.transaction do
+              connection.exec("SELECT pg_advisory_xact_lock(hashtext('dungeon_critters_accounts'))")
+              load_rows(connection)
+              super() do
+                result = yield self
+                persist(connection)
+                result
+              end
+            end
+          end
+        end
+      end
+
+      private
+
+      def load_rows(connection)
+        @users.clear
+        @sessions.clear
+        @verifications.clear
+        connection.exec('SELECT id, email, password_digest, verified_at, created_at FROM users').each do |row|
+          @users[row['id']] = User.new(id: row['id'], email: row['email'], password_digest: row['password_digest'],
+                                      verified_at: time(row['verified_at']), created_at: time(row['created_at']))
+        end
+        connection.exec(
+          'SELECT id, user_id, access_token_digest, refresh_token_digest, expires_at, revoked_at, created_at FROM sessions'
+        ).each do |row|
+          @sessions[row['id']] = Session.new(id: row['id'], user_id: row['user_id'],
+            access_token_digest: row['access_token_digest'], refresh_token_digest: row['refresh_token_digest'],
+            expires_at: time(row['expires_at']), revoked_at: time(row['revoked_at']), created_at: time(row['created_at']))
+        end
+        connection.exec('SELECT user_id, token_digest, expires_at, used_at FROM email_verifications').each do |row|
+          @verifications[row['token_digest']] = Verification.new(user_id: row['user_id'],
+            token_digest: row['token_digest'], expires_at: time(row['expires_at']), used_at: time(row['used_at']))
+        end
+      end
+
+      def persist(connection)
+        @users.each_value do |user|
+          connection.exec_params(
+            'INSERT INTO users (id, email, password_digest, verified_at, created_at) VALUES ($1,$2,$3,$4,$5)
+             ON CONFLICT (id) DO UPDATE SET email=$2, password_digest=$3, verified_at=$4',
+            [user.id, user.email, user.password_digest, user.verified_at, user.created_at]
+          )
+        end
+        @sessions.each_value do |session|
+          connection.exec_params(
+            'INSERT INTO sessions (id, user_id, access_token_digest, refresh_token_digest, expires_at, revoked_at, created_at)
+             VALUES ($1,$2,$3,$4,$5,$6,$7) ON CONFLICT (id) DO UPDATE SET revoked_at=$6, expires_at=$5',
+            [session.id, session.user_id, session.access_token_digest, session.refresh_token_digest,
+             session.expires_at, session.revoked_at, session.created_at]
+          )
+        end
+        @verifications.each_value do |verification|
+          connection.exec_params(
+            'INSERT INTO email_verifications (token_digest, user_id, expires_at, used_at) VALUES ($1,$2,$3,$4)
+             ON CONFLICT (token_digest) DO UPDATE SET used_at=$4',
+            [verification.token_digest, verification.user_id, verification.expires_at, verification.used_at]
+          )
+        end
+      end
+
+      def time(value)
+        value && Time.parse(value.to_s)
       end
     end
 
@@ -171,7 +189,7 @@ module DungeonCritters
 
       def verification_url(token)
         base = ENV.fetch('PUBLIC_API_URL', 'http://localhost:9292')
-        "#{base}/v1/accounts/verify-email?token=#{URI.encode_www_form_component(token)}"
+        "#{base}/v1/accounts/verify-email#token=#{URI.encode_www_form_component(token)}"
       end
     end
 
@@ -241,34 +259,38 @@ module DungeonCritters
       end
 
       def login(email:, password:)
-        user = @store.users.values.find { |candidate| candidate.email == email.to_s.strip.downcase }
-        unless user && user.verified_at && @hasher.verify(password, user.password_digest)
-          raise AuthenticationError, 'invalid credentials'
-        end
+        @store.transaction do
+          user = @store.users.values.find { |candidate| candidate.email == email.to_s.strip.downcase }
+          unless user && user.verified_at && @hasher.verify(password, user.password_digest)
+            raise AuthenticationError, 'invalid credentials'
+          end
 
-        @store.transaction { issue(user) }
+          issue(user)
+        end
       end
 
       def renew(refresh_token:)
-        session = find_active(refresh_token, :refresh)
-        user = @store.users.fetch(session.user_id)
         @store.transaction do
+          session = find_active(refresh_token, :refresh)
+          user = @store.users.fetch(session.user_id)
           session.revoked_at = @clock.call
           issue(user)
         end
       end
 
       def revoke(token:, kind: :refresh)
-        session = find_active(token, kind)
         @store.transaction do
+          session = find_active(token, kind)
           session.revoked_at = @clock.call
           { 'revoked' => true }
         end
       end
 
       def current(access_token:)
-        session = find_active(access_token, :access)
-        { 'user_id' => session.user_id, 'expires_at' => session.expires_at.iso8601 }
+        @store.transaction do
+          session = find_active(access_token, :access)
+          { 'user_id' => session.user_id, 'expires_at' => session.expires_at.iso8601 }
+        end
       end
 
       private
@@ -317,6 +339,9 @@ module DungeonCritters
 
       def call(env)
         request_id = SecureRandom.uuid
+        if env['REQUEST_METHOD'] == 'GET' && env['PATH_INFO'] == '/v1/accounts/verify-email'
+          return verification_page(request_id)
+        end
         response = route(env['REQUEST_METHOD'], env['PATH_INFO'].to_s, parse_body(env), env)
         json(200, response, request_id)
       rescue ValidationError
@@ -335,6 +360,47 @@ module DungeonCritters
 
       private
 
+      def verification_page(request_id)
+        page = <<~HTML
+          <!doctype html>
+          <html lang="es"><meta charset="utf-8"><title>Verificar cuenta</title>
+          <h1>Verificar cuenta</h1>
+          <p>Confirma para verificar tu correo de Dungeon Critters.</p>
+          <button id="verify" type="button">Verificar correo</button>
+          <p id="status" role="status"></p>
+          <script>
+          const button = document.getElementById('verify');
+          const status = document.getElementById('status');
+          const token = new URLSearchParams(location.hash.slice(1)).get('token');
+          history.replaceState(null, '', location.pathname);
+          button.addEventListener('click', async () => {
+            if (!token) { status.textContent = 'El enlace no contiene un código válido.'; return; }
+            button.disabled = true;
+            try {
+              const response = await fetch('/v1/accounts/verify-email', {
+                method: 'POST',
+                headers: { 'Content-Type': 'application/json' },
+                body: JSON.stringify({ token })
+              });
+              status.textContent = response.ok ? 'Correo verificado. Ya puedes iniciar sesión.' :
+                'No se pudo verificar el correo. El enlace puede haber caducado o ya haberse usado.';
+            } catch (_) {
+              status.textContent = 'No se pudo conectar. Inténtalo de nuevo.';
+              button.disabled = false;
+            }
+          });
+          </script></html>
+        HTML
+        [200, {
+          'Content-Type' => 'text/html; charset=utf-8',
+          'Cache-Control' => 'no-store',
+          'Referrer-Policy' => 'no-referrer',
+          'Content-Security-Policy' => "default-src 'none'; script-src 'unsafe-inline'; connect-src 'self'; base-uri 'none'; frame-ancestors 'none'",
+          'X-Content-Type-Options' => 'nosniff',
+          'X-Request-Id' => request_id
+        }, [page]]
+      end
+
       def route(method, path, body, env)
         case [method, path]
         when ['POST', '/v1/accounts']
@@ -348,7 +414,7 @@ module DungeonCritters
         when ['DELETE', '/v1/sessions/current']
           @sessions.revoke(token: token(env, body, 'refresh_token'), kind: token_kind(env))
         when ['GET', '/v1/sessions/current']
-          @sessions.current(token: token(env, body, 'access_token')) 
+          @sessions.current(access_token: token(env, body, 'access_token'))
         else
           raise ValidationError, 'not found'
         end

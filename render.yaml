@@ -1,0 +1,18 @@
+services:
+  - type: web
+    name: dungeon-critters-staging
+    runtime: ruby
+    plan: free
+    buildCommand: bundle install
+    startCommand: bundle exec puma -b tcp://0.0.0.0:$PORT server/config.ru
+    healthCheckPath: /health
+    autoDeployTrigger: 'off'
+    envVars:
+      - key: DATABASE_URL
+        sync: false
+      - key: RESEND_API_KEY
+        sync: false
+      - key: RESEND_FROM_EMAIL
+        sync: false
+      - key: PUBLIC_API_URL
+        sync: false

@@ -3,14 +3,27 @@
 La API es la única frontera entre el cliente y PostgreSQL/Supabase. El juego no
 debe usar credenciales de Supabase ni conectarse directamente a la base de datos.
 
+`GET /health` es público y devuelve solo `{"status":"ok"}` para la comprobación
+de vida de Render; no comprueba la conexión a PostgreSQL ni la entrega de correo.
+
 El despliegue requiere `DATABASE_URL`, `RESEND_API_KEY`, `RESEND_FROM_EMAIL` y,
 opcionalmente, `PUBLIC_API_URL`. `RESEND_FROM_EMAIL` debe pertenecer a un dominio
 verificado. Los secretos se configuran fuera del repositorio y no se escriben
 en logs.
 
+`render.yaml` prepara el servicio Free de staging con Ruby 3.4.4, Puma y
+despliegues automáticos desactivados. Antes de desplegar, configurar las
+variables secretas en Render y asegurar que la conexión a la base use el
+esquema aislado aprobado; no aplicar las migraciones a `public` existente.
+El manifiesto no ejecuta migraciones ni garantiza que los recorridos de cuenta
+estén listos. Para correo de prueba restringido al titular de Resend, se puede
+usar `onboarding@resend.dev`; otros destinatarios requieren un dominio propio
+verificado.
+
 Los tests sustituyen Resend por un doble; no se ha enviado correo real. La
 configuración externa de PostgreSQL, Resend y el dominio debe verificarse antes
-del despliegue.
+del despliegue. El enlace de verificación contiene el token en el fragmento de
+la URL y abre una página que pide confirmación antes de enviarlo por POST.
 
 Rutas de cuenta: `POST /v1/accounts`, `POST /v1/accounts/verify-email`,
 `POST /v1/sessions`, `POST /v1/sessions/refresh`,
@@ -37,3 +50,34 @@ certificados privados, tokens ni credenciales en el repositorio.
 Argon2id usa formato PHC con `m=19456`, `t=2`, `p=1`. Los tokens se almacenan
 solamente como SHA-256, la renovación rota el token y cada cuenta mantiene como
 máximo cinco sesiones activas.
+
+El adaptador de cuentas PostgreSQL recarga el estado dentro de cada transacción
+y usa un advisory lock para serializar operaciones de cuenta, incluidos los
+hashes de contraseña. Así, varias instancias observan revocaciones y no pueden
+renovar dos veces el mismo token. Las conexiones se cierran al terminar cada
+operación. Este adaptador recarga/persiste las colecciones completas: su coste
+debe medirse antes de aumentar el volumen; no es una validación de carga.
+
+## Pruebas PostgreSQL locales
+
+La suite normal no conecta a PostgreSQL. Para activar las pruebas de la API
+opaca, usar una base local dedicada llamada `dungeon_critters_test`:
+
+```powershell
+$env:TEST_DATABASE_URL = 'postgresql://postgres@127.0.0.1:5433/dungeon_critters_test'
+bundle exec ruby test\server_opaque_saves_postgres_test.rb
+```
+
+La contraseña se configura fuera del repositorio mediante el mecanismo local
+de libpq, por ejemplo `pgpass.conf`; no incluirla en el comando ni compartir el
+archivo. Cada prueba crea un esquema con nombre aleatorio, ejecuta ambas
+migraciones y elimina solo ese esquema al terminar. No altera las tablas
+existentes de `public`. El usuario de prueba necesita permiso para crear
+esquemas. La URL rechaza destinos remotos, otras bases y parámetros de consulta.
+
+Con `TEST_DATABASE_URL` configurada, `bundle exec ruby test/run.rb` incluye
+también estas pruebas. Para volver a la suite sin PostgreSQL:
+
+```powershell
+Remove-Item Env:TEST_DATABASE_URL
+```

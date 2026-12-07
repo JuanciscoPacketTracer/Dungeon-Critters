@@ -19,6 +19,14 @@ class ServerOpaqueSavesTest < Minitest::Test
     @upload_id = 'upload-id-player-one-0001'
   end
 
+  def test_health_is_public_and_returns_only_liveness
+    response = request('GET', '/health')
+
+    assert_equal 200, response.fetch(:status)
+    assert_equal({ 'status' => 'ok' }, response_body(response))
+    assert_equal 404, request('POST', '/health').fetch(:status)
+  end
+
   def test_uploads_exact_opaque_bytes_and_replays_idempotently
     response = upload
 

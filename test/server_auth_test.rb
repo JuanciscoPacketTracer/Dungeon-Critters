@@ -101,4 +101,46 @@ class ServerAuthTest < Minitest::Test
     assert_empty @store.users
     assert_empty @store.verifications
   end
+
+  def test_verification_link_opens_confirmation_then_post_verifies_once
+    @accounts.register(email: 'player@example.com', password: 'a secure password')
+    token = @mailer.messages.first.fetch(:token)
+    app = DungeonCritters::Server::App.new(account_service: @accounts, session_service: @sessions)
+    status, headers, body = app.call(
+      'REQUEST_METHOD' => 'GET',
+      'PATH_INFO' => '/v1/accounts/verify-email',
+      'CONTENT_LENGTH' => '0',
+      'rack.input' => StringIO.new
+    )
+    assert_equal 200, status
+    assert_equal 'no-store', headers.fetch('Cache-Control')
+    assert_includes body.join, "button.addEventListener('click'"
+    assert_raises(DungeonCritters::Server::AuthenticationError) do
+      @sessions.login(email: 'player@example.com', password: 'a secure password')
+    end
+
+    payload = JSON.generate('token' => token)
+    env = {
+      'REQUEST_METHOD' => 'POST',
+      'PATH_INFO' => '/v1/accounts/verify-email',
+      'CONTENT_LENGTH' => payload.bytesize.to_s
+    }
+    status, _headers, response = app.call(env.merge('rack.input' => StringIO.new(payload)))
+    assert_equal 200, status
+    assert_equal true, JSON.parse(response.join).fetch('verified')
+    status, = app.call(env.merge('rack.input' => StringIO.new(payload)))
+    assert_equal 401, status
+    refute_empty @sessions.login(email: 'player@example.com', password: 'a secure password').fetch('access_token')
+  end
+
+  def test_verification_mail_places_token_in_fragment_not_query
+    messages = []
+    mailer = DungeonCritters::Server::ResendMailer.new(
+      from: 'sender@example.invalid', client: ->(payload) { messages << payload }
+    )
+    mailer.send_verification(email: 'player@example.invalid', token: 'test-verification-token')
+
+    assert_includes messages.first.fetch(:html), '/v1/accounts/verify-email#token=test-verification-token'
+    refute_includes messages.first.fetch(:html), '?token='
+  end
 end

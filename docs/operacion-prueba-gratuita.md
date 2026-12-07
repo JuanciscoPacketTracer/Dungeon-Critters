@@ -10,8 +10,10 @@ producción en el repositorio.
 El repositorio conserva este procedimiento y
 `scripts/operations/export-database.sh`. El repositorio del backend debe
 conservar, antes de desplegar, el manifiesto de despliegue reproducible, las
-migraciones versionadas, `.env.example` sin valores y el endpoint autenticado
-`GET /health`.
+migraciones versionadas y `.env.example` sin valores. El usuario aprobó
+`GET /health` público para el chequeo de Render: devuelve solo `{"status":"ok"}`
+cuando el proceso responde. Es una comprobación de vida, no de PostgreSQL,
+correo ni disponibilidad completa.
 
 El responsable guarda fuera del repositorio, en un gestor de secretos:
 

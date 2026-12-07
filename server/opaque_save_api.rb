@@ -77,6 +77,7 @@ module DungeonCritters
       def route(env)
         method = env.fetch('REQUEST_METHOD', '')
         path = env.fetch('PATH_INFO', '')
+        return { status: 200, body: { 'status' => 'ok' } } if method == 'GET' && path == '/health'
         return public_leaderboard(env) if method == 'GET' && path == '/v1/leaderboard'
         return public_profile(method, env, path) if path == '/v1/me/profile' && %w[GET PATCH].include?(method)
 
