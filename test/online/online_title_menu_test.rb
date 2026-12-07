@@ -21,20 +21,33 @@ end
 module UI
   unless const_defined?(:Window, false)
     class Window
-      Text = Struct.new(:text)
+      Text = Struct.new(:text) do
+        def multiline_text=(value)
+          self.text = value
+        end
+      end
+      attr_reader :width, :texts
 
-      def initialize(*)
+      def initialize(_viewport, _x, _y, width, _height)
+        @width = width
+        @texts = []
       end
 
-      def add_text(*)
-        Text.new
+      def window_builder = [16, 16, 8, 8, 16, 8]
+
+      def add_text(*arguments)
+        Text.new(arguments[4]).tap { |text| @texts << text }
       end
     end
   end
 
   unless const_defined?(:SpriteStack, false)
     class SpriteStack
-      Text = Struct.new(:text, :visible)
+      Text = Struct.new(:text, :visible) do
+        def multiline_text=(value)
+          self.text = value
+        end
+      end
 
       def initialize(*)
         @texts = []
@@ -143,6 +156,10 @@ module Input
 
     def get_text
       nil
+    end
+
+    def clear
+      self.online_title_test_key = nil
     end
   end
 end
@@ -266,6 +283,58 @@ class OnlineTitleMenuTest < Minitest::Test
     scene.update_inputs
 
     assert_equal false, scene.instance_variable_get(:@running)
+  ensure
+    Input.online_title_test_key = nil
+  end
+
+  def test_profile_saves_typed_alias_on_enter_and_ignores_control_characters
+    client = Object.new
+    requests = []
+    loaded_response = Struct.new(:status, :body).new(200, '{"public_alias":"old_name"}')
+    client.define_singleton_method(:request_async) do |**arguments|
+      requests << arguments
+      response = arguments[:method] == :get ? loaded_response : nil
+      Struct.new(:response) { def poll = response }.new(response)
+    end
+    scene = DungeonCritters::Online::PublicProfileScene.new(client)
+    scene.send(:create_graphics)
+    scene.update_graphics
+    assert_includes scene.instance_variable_get(:@window).texts.last.text, 'Enter/A: guardar'
+    Input.stub(:get_text, 'Ab') { scene.update_inputs }
+    Input.online_title_test_key = :B
+    Input.stub(:get_text, 'x') { scene.update_inputs }
+    Input.stub(:get_text, "\b") { scene.update_inputs }
+    Input.online_title_test_key = :A
+    Input.stub(:get_text, "\r") { scene.update_inputs }
+
+    assert_equal 2, requests.length
+    assert_equal :patch, requests.last.fetch(:method)
+    assert_equal({ 'public_alias' => 'Ab' }, requests.last.fetch(:body))
+    Input.stub(:get_text, "\n") { scene.update_inputs }
+    assert_equal 2, requests.length
+  ensure
+    Input.online_title_test_key = nil
+  end
+
+  def test_escape_text_event_closes_profile
+    client = Object.new
+    client.define_singleton_method(:request_async) { |**| Object.new }
+    scene = DungeonCritters::Online::PublicProfileScene.new(client)
+
+    Input.stub(:get_text, "\e") { scene.update_inputs }
+
+    assert_equal false, scene.instance_variable_get(:@running)
+  end
+
+  def test_shift_does_not_close_profile
+    client = Object.new
+    client.define_singleton_method(:request_async) { |**| Object.new }
+    scene = DungeonCritters::Online::PublicProfileScene.new(client)
+    Input.online_title_test_key = :B
+
+    Input::Keyboard.stub(:press?, ->(key) { key == Input::Keyboard::LShift }) { scene.update_inputs }
+
+    assert_equal true, scene.instance_variable_get(:@running)
   ensure
     Input.online_title_test_key = nil
   end

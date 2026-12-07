@@ -6,7 +6,11 @@ require_relative '../support/controlled_async_transport'
 module UI
   unless const_defined?(:SpriteStack, false)
     class SpriteStack
-      Text = Struct.new(:text, :visible)
+      Text = Struct.new(:text, :visible) do
+        def multiline_text=(value)
+          self.text = value
+        end
+      end
 
       def initialize(*)
         @texts = []

@@ -68,11 +68,18 @@ module DungeonCritters
               return false
             end
             if @ready && !@operation && !@saving
-              @alias_name = +'' unless @editing_alias
-              @editing_alias = true
+              submit = false
               text.each_char do |character|
-                character.ord == 8 ? @alias_name.chop! : @alias_name << character if character.ord >= 8
+                case character.ord
+                when 10, 13
+                  submit = true
+                when 8, 32..Float::INFINITY
+                  @alias_name = +'' unless @editing_alias
+                  @editing_alias = true
+                  character.ord == 8 ? @alias_name.chop! : @alias_name << character
+                end
               end
+              return submit_alias if submit
             end
           end
           if Input.trigger?(:B) && !TextInputControls.shift_pressed?
@@ -98,7 +105,7 @@ module DungeonCritters
                 @editing_alias = false
                 if @operation_kind == :load
                   @ready = true
-                  @status = 'Elige un alias público. A: guardar; B: volver.'
+                  @status = 'Elige un alias público.'
                 else
                   @status = 'Alias actualizado.'
                   @saving = false
@@ -107,21 +114,31 @@ module DungeonCritters
             end
           end
           @alias_text.text = "Alias: #{@alias_name}" if @alias_text
-          @status_text.text = @status if @status_text
+          update_status_text
         rescue StandardError => error
           @operation = nil
           @saving = false
           @status = "No se pudo actualizar el perfil: #{error.message}"
-          @status_text.text = @status if @status_text
+          update_status_text
         end
 
         private
 
         def create_graphics
           create_viewport if respond_to?(:create_viewport, true)
-          @window = UI::Window.new(@viewport, 16, 48, 288, 96)
-          @alias_text = @window.add_text(8, 8, 272, 20, '')
-          @status_text = @window.add_text(8, 40, 272, 32, @status)
+          @window = UI::Window.new(@viewport, 16, 48, 288, 144)
+          builder = @window.window_builder
+          width = @window.width - builder[4] - builder[-2]
+          @alias_text = @window.add_text(0, 0, width, 16, '')
+          @status_text = @window.add_text(0, 24, width, 16, '')
+          @window.add_text(0, 80, width, 16, 'Enter/A: guardar | Esc/B: volver')
+        end
+
+        def update_status_text
+          return unless @status_text && @displayed_status != @status
+
+          @status_text.multiline_text = @status
+          @displayed_status = @status.dup
         end
 
         def submit_alias
@@ -343,7 +360,10 @@ module DungeonCritters
 
         def update_graphics
           refresh_options
-          @status_text.text = hub_status if @status_text
+          if @status_text && @displayed_status != hub_status
+            @displayed_status = hub_status
+            @status_text.multiline_text = @displayed_status
+          end
           @option_texts&.each_with_index do |text, index|
             option = @options[index]
             marker = index == @selected_index ? '> ' : '  '
@@ -357,7 +377,7 @@ module DungeonCritters
           create_viewport if respond_to?(:create_viewport, true)
           @stack = UI::SpriteStack.new(@viewport)
           @title_text = @stack.add_text(8, 12, 300, 24, 'Cuenta y nube')
-          @status_text = @stack.add_text(8, 40, 300, 32, '')
+          @status_text = @stack.add_text(8, 40, 300, 16, '')
           @option_texts = 4.times.map do |index|
             @stack.add_text(8, 88 + (index * 26), 300, 22, '')
           end

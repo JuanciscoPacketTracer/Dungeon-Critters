@@ -87,7 +87,9 @@ aceptación humana:
   La prueba gráfica de cuenta detectó además que Shift activaba controles del
   juego y que la ventana recortaba texto; se corrigieron los controles de
   escritura y las dimensiones, y F2 cambia entre registro e inicio de sesión.
-  Falta verificar estas correcciones gráficamente.
+  La siguiente prueba confirmó registro, correo e inicio de sesión, pero
+  mostró superposición de mensajes y que Enter no guardaba el alias. Se
+  corrigieron ambos problemas; falta comprobarlos gráficamente.
 - **API/migración:** `server/config.ru` monta la API opaca sobre la API de
   cuentas. Hay endpoints de perfil privado, slots, versiones, descarga y
   ranking, más una migración PostgreSQL. La retención de accepted versions
@@ -135,7 +137,9 @@ aceptación humana:
   la ruta de sesión actual. Las operaciones recargan el estado bajo bloqueo
   transaccional; pruebas reales cubren registro/verificación con correo
   simulado, sesiones entre instancias, renovación concurrente, revocación y
-  límite de cinco sesiones. No se ha probado envío real de correo.
+  límite de cinco sesiones. El usuario recibió el correo real, verificó la
+  cuenta e inició sesión; la pantalla había informado que no se confirmó el
+  registro, por lo que la respuesta de esa solicitud sigue sin aclararse.
 - **Servicios:** PostgreSQL 19.0 local está accesible en `127.0.0.1:5433`,
   con la base de prueba `dungeon_critters_test`. El usuario aplicó ambas
   migraciones y confirmó las ocho tablas; las pruebas automatizadas usan
@@ -166,10 +170,11 @@ aceptación humana:
   Se corrigieron dos incompatibilidades del cliente: la respuesta real de
   `Net::HTTP` usa `code`, no `status`, y el servidor entrega el vencimiento
   como `expires_at`. Hay regresiones locales para ambos casos.
-  Falta verificar correo real, flujo gráfico, una instalación de prueba y un
-  segundo Windows.
+  El usuario confirmó correo, verificación e inicio de sesión en el juego;
+  falta verificar alias, subida y ranking en el flujo gráfico, una instalación
+  de prueba y un segundo Windows.
 - **Verificación local actual:** `bundle exec ruby test/run.rb`, con
-  `TEST_DATABASE_URL` configurada, pasó con 145 pruebas y 994 assertions, sin
+  `TEST_DATABASE_URL` configurada, pasó con 149 pruebas y 1006 assertions, sin
   fallos, errores ni skips. Sin PostgreSQL, la suite anterior pasó con 113
   pruebas y 817 assertions. `ruby -c` del runtime PSDK pasó anteriormente para
   seis scripts y el servidor; la sintaxis del nuevo test y `git diff --check`
@@ -551,17 +556,17 @@ anterior es orientativo y no sustituye las dependencias oficiales.
    `cloud_slots` usa otro identificador, las sesiones separan vencimientos y
    los perfiles requieren `alias_normalized`. El usuario aprobó un esquema
    nuevo aislado, conservando el anterior intacto. El esquema y el rol limitado
-   están creados y comprobados; falta configurar y verificar el despliegue.
+   están creados y comprobados; el usuario desplegó staging y confirmó el
+   acceso con una cuenta. Falta validar subida y ranking de extremo a extremo.
    La prueba inicial de Resend sin dominio propio usa `onboarding@resend.dev`
    solo hacia el correo registrado en Resend; no equivale a correo para testers
    arbitrarios. Mantener secretos fuera de repo/chat. La autorización del usuario
    cubre el esquema aislado en el proyecto de producción, no el borrado o la
    modificación de las tablas existentes, cambios de DNS ni costes adicionales.
 7. **Cuentas:** el enlace de verificación abre una página de confirmación y
-   envía el token por POST tras una acción explícita. Hay pruebas locales, pero
-   faltan el correo real y la comprobación en navegador. La pantalla de cuenta
-   ofrece registro e inicio de sesión con pruebas headless; falta verificar el
-   registro en el runtime gráfico y completar recuperación de acceso.
+   envía el token por POST tras una acción explícita. El usuario confirmó
+   recepción, verificación e inicio de sesión reales; el aviso de registro no
+   confirmó la solicitud, y aún falta completar recuperación de acceso.
 6. **Prueba secundaria:** #43 requiere un segundo Windows y preservar la
    partida actual. Ningún agente puede declarar restore listo solo con
    simulaciones o un test headless.

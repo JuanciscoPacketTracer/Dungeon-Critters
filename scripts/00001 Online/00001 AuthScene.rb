@@ -164,8 +164,8 @@ module DungeonCritters
           @mode_text = @window.add_text(0, 0, width, 16, '') if @configured && @mode != :logout
           @email_text = @window.add_text(0, 22, width, 16, '')
           @password_text = @window.add_text(0, 44, width, 16, '')
-          @status_text = @window.add_text(0, 68, width, 48, '')
-          @cloud_status_text = @window.add_text(0, 120, width, 48, '')
+          @status_text = @window.add_text(0, 68, width, 16, '')
+          @cloud_status_text = @window.add_text(0, 120, width, 16, '')
           @window.add_text(0, 172, width, 16, 'Enter: continuar | Esc: volver')
         end
 

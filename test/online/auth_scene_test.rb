@@ -42,7 +42,15 @@ module UI
 
       def multiline_text=(value)
         @multiline_updates = @multiline_updates.to_i + 1
-        self.text = value
+        lines = ['']
+        value.split.each do |word|
+          if (lines.last.empty? ? word : "#{lines.last} #{word}").length * 7 > width && !lines.last.empty?
+            lines << word
+          else
+            lines[-1] = lines.last.empty? ? word : "#{lines.last} #{word}"
+          end
+        end
+        self.text = lines.join("\n")
       end
     end
     attr_reader :width, :height, :texts
@@ -130,6 +138,21 @@ class AuthSceneTest < Minitest::Test
     scene.update_graphics
     assert_equal 2, text.multiline_updates
     assert_equal 'Estado actualizado', text.text
+  end
+
+  def test_wrapped_status_lines_do_not_overlap_cloud_status_or_controls
+    scene = DungeonCritters::Online::GameAuthScene.new
+    scene.send(:create_graphics)
+    status = scene.instance_variable_get(:@status_text)
+    cloud = scene.instance_variable_get(:@cloud_status_text)
+    controls = scene.instance_variable_get(:@window).texts.last
+    status.multiline_text = 'No se confirmó el registro. Revisa tu correo antes de reintentar.'
+    cloud.multiline_text = 'Nube: La sincronización de partidas requiere una compatibilidad configurada.'
+
+    assert_operator status.text.lines.count, :>, 1
+    assert_operator cloud.text.lines.count, :>, 1
+    assert_operator status.y + status.height * status.text.lines.count, :<=, cloud.y
+    assert_operator cloud.y + cloud.height * cloud.text.lines.count, :<=, controls.y
   end
 
   def test_cancel_still_closes_account_without_shift
