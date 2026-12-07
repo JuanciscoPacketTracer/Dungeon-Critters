@@ -55,6 +55,24 @@ class AuthClientTest < Minitest::Test
     )
   end
 
+  def test_registration_rejects_invalid_success_and_late_results_after_cancellation
+    @transport.enqueue_response(status: 200, headers: RESPONSE_HEADERS, body: '{}')
+    result = @client.register(email: 'player@example.com', password: 'test-only-password').wait(2)
+    assert result.failed?
+    assert_instance_of DungeonCritters::Online::AuthClient::ContractError, result.error
+    refute @client.authenticated?
+
+    transport = DelayedTransport.new(blocked_path: '/v1/accounts')
+    client = DungeonCritters::Online::AuthClient.new(transport)
+    transport.enqueue(path: '/v1/accounts', status: 200, body: '{"id":"account","email_verified":false}')
+    operation = client.register(email: 'player@example.com', password: 'test-only-password')
+    transport.started.pop
+    client.cancel_pending_operations
+    transport.release
+    assert operation.wait(2).cancelled?
+    refute client.authenticated?
+  end
+
   def test_wait_returns_without_blocking_past_timeout
     transport = DelayedTransport.new(blocked_path: '/v1/sessions')
     client = DungeonCritters::Online::AuthClient.new(transport)

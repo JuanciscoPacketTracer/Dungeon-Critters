@@ -87,7 +87,7 @@ aceptación humana:
   Ambas migraciones se ejecutaron en esquemas aislados; se verificaron bytes,
   idempotencia concurrente, subidas divergentes concurrentes, aislamiento de
   cuentas, paginación, retención, mejor histórico y rollback ante fallo tardío.
-  Esto no valida permisos del rol de aplicación, carga sostenida ni staging.
+  Esto no valida carga sostenida ni el flujo completo en staging.
   Las conflict branches permanecen sin caducidad por decisión aprobada; medir
   y vigilar el crecimiento antes de producción.
 - **Subida:** el guardado local confirmado captura los bytes, calcula SHA-256
@@ -142,14 +142,17 @@ aceptación humana:
   backend en las ocho tablas, permisos CRUD del rol limitado sin TRUNCATE y
   ausencia de permisos CRUD de ese rol en las tablas de `public`. La política
   permite al backend acceder a todas las filas; la API separa las cuentas.
-  Falta configurar su contraseña y verificar su conexión con TLS. Se preparó
+  El usuario configuró la contraseña fuera del chat y confirmó mediante `psql`
+  que el rol se conecta y usa el esquema aislado. La prueba siguió la guía con
+  `sslmode=verify-full` y certificado descargado; falta verificar TLS y el
+  acceso desde Render. Se preparó
   `render.yaml` con Puma, Ruby 3.4.4, variables externas y despliegue
   automático apagado; se probó `/health` por HTTP en Puma local, no en Render.
   El usuario informó conexión GitHub/Render y una clave Resend existente con
   permiso de envío; no se accedió a la clave ni se desplegó. Tampoco se
   verificaron TLS del PSDK, una instalación de prueba ni un segundo Windows.
 - **Verificación local actual:** `bundle exec ruby test/run.rb`, con
-  `TEST_DATABASE_URL` configurada, pasó con 128 pruebas y 928 assertions, sin
+  `TEST_DATABASE_URL` configurada, pasó con 132 pruebas y 951 assertions, sin
   fallos, errores ni skips. Sin PostgreSQL, la suite anterior pasó con 113
   pruebas y 817 assertions. `ruby -c` del runtime PSDK pasó anteriormente para
   seis scripts y el servidor; la sintaxis del nuevo test y `git diff --check`
@@ -530,8 +533,8 @@ anterior es orientativo y no sustituye las dependencias oficiales.
    esquema, pero sus tablas anteriores difieren de la base local:
    `cloud_slots` usa otro identificador, las sesiones separan vencimientos y
    los perfiles requieren `alias_normalized`. El usuario aprobó un esquema
-   nuevo aislado, conservando el anterior intacto. Falta crear y verificar el
-   esquema y un rol con permisos mínimos, y configurar el despliegue.
+   nuevo aislado, conservando el anterior intacto. El esquema y el rol limitado
+   están creados y comprobados; falta configurar y verificar el despliegue.
    La prueba inicial de Resend sin dominio propio usa `onboarding@resend.dev`
    solo hacia el correo registrado en Resend; no equivale a correo para testers
    arbitrarios. Mantener secretos fuera de repo/chat. La autorización del usuario
@@ -540,8 +543,8 @@ anterior es orientativo y no sustituye las dependencias oficiales.
 7. **Cuentas:** el enlace de verificación abre una página de confirmación y
    envía el token por POST tras una acción explícita. Hay pruebas locales, pero
    faltan el correo real y la comprobación en navegador. La pantalla de cuenta
-   del juego ofrece inicio de sesión, no registro. Completar y verificar el
-   registro antes de solicitar una prueba de juego con una cuenta nueva.
+   ofrece registro e inicio de sesión con pruebas headless; falta verificar el
+   registro en el runtime gráfico y completar recuperación de acceso.
 6. **Prueba secundaria:** #43 requiere un segundo Windows y preservar la
    partida actual. Ningún agente puede declarar restore listo solo con
    simulaciones o un test headless.

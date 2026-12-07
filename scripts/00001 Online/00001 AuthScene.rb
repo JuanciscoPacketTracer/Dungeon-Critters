@@ -91,7 +91,7 @@ module DungeonCritters
         def update_inputs
           if (text = Input.get_text)
             Input.clear
-            @form.input(text) if @mode == :login
+            @form.input(text) if %i[login register].include?(@mode) && !@operation_pending
           end
           if Input.trigger?(:B)
             cancel
@@ -100,22 +100,24 @@ module DungeonCritters
           if Input.trigger?(:X) && defined?(CloudSaveRuntime) && CloudSaveRuntime.configured?
             CloudSaveRuntime.retry_pending
           end
-          if @mode == :login
+          if %i[login register].include?(@mode)
+            toggle_mode if Input.trigger?(:Y) && !@operation_pending
             @form.toggle_field if Input.trigger?(:UP) || Input.trigger?(:DOWN)
-            submit_login if @form.submit?
-          elsif Input.trigger?(:A)
+            @mode == :register ? submit_registration : submit_login if @form.submit?
+          elsif @mode == :logout && Input.trigger?(:A)
             start_logout
           end
           true
         end
 
         def update_graphics
-          if @configured && GameAuthRuntime.requires_login? && !@operation_pending
+          if @configured && @mode == :logout && GameAuthRuntime.requires_login? && !@operation_pending
             @mode = :login
             @status = GameAuthRuntime.status_message.to_s
           end
           @email_text.text = "Correo: #{@form.email}" if @email_text
           @password_text.text = "Contraseña: #{@form.masked_password}" if @password_text
+          @mode_text.text = @mode == :register ? 'Registro (Y: iniciar sesión)' : 'Inicio de sesión (Y: registro)' if @mode_text
           @status_text.text = @status if @status_text
           if @cloud_status_text && defined?(CloudSaveRuntime) && CloudSaveRuntime.api_available?
             retry_hint = CloudSaveRuntime.configured? ? ' (X: reintentar)' : ''
@@ -133,12 +135,48 @@ module DungeonCritters
 
         def create_graphics
           create_viewport
-          @window = UI::Window.new(@viewport, 16, 48, 288, 128)
-          @email_text = @window.add_text(8, 8, 272, 16, '')
-          @password_text = @window.add_text(8, 32, 272, 16, '')
-          @status_text = @window.add_text(8, 72, 272, 32, '')
-          @cloud_status_text = @window.add_text(8, 104, 272, 16, '')
+          @window = UI::Window.new(@viewport, 16, 48, 288, 144)
+          @mode_text = @window.add_text(8, 0, 272, 16, '') if @configured && @mode != :logout
+          @email_text = @window.add_text(8, 24, 272, 16, '')
+          @password_text = @window.add_text(8, 48, 272, 16, '')
+          @status_text = @window.add_text(8, 72, 272, 40, '')
+          @cloud_status_text = @window.add_text(8, 120, 272, 16, '')
           Input.open_virtual_keyboard if @configured
+        end
+
+        def toggle_mode
+          @mode = @mode == :login ? :register : :login
+          @form.clear_password
+          @form.clear_submit
+          @status = @mode == :register ? 'Contraseña de al menos 12 caracteres.' : 'Introduce correo y contraseña.'
+        end
+
+        def submit_registration
+          @form.clear_submit
+          return if @operation_pending
+          unless @form.valid? && @form.password.length >= 12
+            @status = 'Introduce correo y contraseña de al menos 12 caracteres.'
+            return
+          end
+
+          email = @form.email.dup
+          password = @form.password.dup
+          @form.clear_password
+          @operation_pending = true
+          @status = 'Creando cuenta...'
+          GameAuthRuntime.register(email: email, password: password) do |result|
+            @operation_pending = false
+            if result.success?
+              @mode = :login
+              @status = 'Revisa tu correo y verifica la cuenta antes de iniciar sesión.'
+            elsif result.cancelled?
+              @status = 'Registro cancelado; revisa tu correo antes de reintentar.'
+            elsif result.error.status == 409
+              @status = 'No se pudo crear la cuenta. Comprueba el correo o inicia sesión.'
+            else
+              @status = 'No se confirmó el registro. Revisa tu correo antes de reintentar.'
+            end
+          end
         end
 
         def submit_login

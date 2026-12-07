@@ -71,6 +71,75 @@ class AuthSceneTest < Minitest::Test
     refute_includes form.inspect, '***************'
   end
 
+  def test_registration_sends_credentials_asynchronously_and_prompts_for_verification
+    transport = DungeonCritters::Online::ControlledTransport.new
+    auth = DungeonCritters::Online::GameAuth.new(transport: transport)
+    DungeonCritters::Online::GameAuthRuntime.configure(auth)
+    transport.enqueue_response(status: 200, headers: RESPONSE_HEADERS,
+                               body: '{"id":"new-account","email_verified":false}')
+    scene = DungeonCritters::Online::GameAuthScene.new
+    scene.send(:toggle_mode)
+    form = scene.instance_variable_get(:@form)
+    form.input("player@example.com\nsecret-password")
+
+    scene.send(:submit_registration)
+    assert_empty form.password
+    Timeout.timeout(2) do
+      sleep(0.001) while scene.instance_variable_get(:@operation_pending) && (auth.update; true)
+    end
+
+    assert_equal '/v1/accounts', transport.requests.first.fetch(:path)
+    assert_equal({ 'email' => 'player@example.com', 'password' => 'secret-password' },
+                 JSON.parse(transport.requests.first.fetch(:body)))
+    assert_equal :login, scene.instance_variable_get(:@mode)
+    assert_match(/Revisa tu correo/, scene.instance_variable_get(:@status))
+    refute auth.authenticated?
+  ensure
+    DungeonCritters::Online::GameAuthRuntime.clear_configuration
+  end
+
+  def test_registration_reports_existing_account_and_validates_password
+    transport = DungeonCritters::Online::ControlledTransport.new
+    auth = DungeonCritters::Online::GameAuth.new(transport: transport)
+    DungeonCritters::Online::GameAuthRuntime.configure(auth)
+    scene = DungeonCritters::Online::GameAuthScene.new
+    scene.send(:toggle_mode)
+    form = scene.instance_variable_get(:@form)
+    form.input("player@example.com\nshort")
+    scene.send(:submit_registration)
+    assert_empty transport.requests
+    assert_match(/12 caracteres/, scene.instance_variable_get(:@status))
+
+    form.input('-long-password')
+    transport.enqueue_response(status: 409, headers: RESPONSE_HEADERS, body: '{"code":"account_unavailable"}')
+    scene.send(:submit_registration)
+    Timeout.timeout(2) do
+      sleep(0.001) while scene.instance_variable_get(:@operation_pending) && (auth.update; true)
+    end
+    assert_equal :register, scene.instance_variable_get(:@mode)
+    assert_match(/inicia sesión/, scene.instance_variable_get(:@status))
+  ensure
+    DungeonCritters::Online::GameAuthRuntime.clear_configuration
+  end
+
+  def test_registration_failure_does_not_claim_success
+    transport = DungeonCritters::Online::ControlledTransport.new
+    auth = DungeonCritters::Online::GameAuth.new(transport: transport)
+    DungeonCritters::Online::GameAuthRuntime.configure(auth)
+    scene = DungeonCritters::Online::GameAuthScene.new
+    scene.send(:toggle_mode)
+    scene.instance_variable_get(:@form).input("player@example.com\nsecret-password")
+    transport.enqueue_response(status: 503, headers: RESPONSE_HEADERS, body: '{"code":"service_unavailable"}')
+    scene.send(:submit_registration)
+    Timeout.timeout(2) do
+      sleep(0.001) while scene.instance_variable_get(:@operation_pending) && (auth.update; true)
+    end
+    assert_equal :register, scene.instance_variable_get(:@mode)
+    assert_match(/No se confirmó el registro/, scene.instance_variable_get(:@status))
+  ensure
+    DungeonCritters::Online::GameAuthRuntime.clear_configuration
+  end
+
   def test_cancelled_login_cannot_install_a_late_session
     transport = BlockingTransport.new('/v1/sessions')
     auth = DungeonCritters::Online::GameAuth.new(transport: transport)

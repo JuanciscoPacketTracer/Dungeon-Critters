@@ -120,6 +120,22 @@ module DungeonCritters
         end
       end
 
+      def register(email:, password:, &callback)
+        run(callback) do
+          generation = current_generation
+          response = request(method: :post, path: '/v1/accounts', body: { 'email' => email, 'password' => password })
+          unless response.is_a?(Hash) && response['id'].is_a?(String) && !response['id'].empty? &&
+                 response['email_verified'] == false
+            raise ContractError, 'invalid registration response'
+          end
+          if current_generation == generation
+            { 'email_verified' => false }
+          else
+            Cancellation.new(error: nil)
+          end
+        end
+      end
+
       def refresh(&callback)
         run(callback) do
           generation, refresh_token = @state_mutex.synchronize do
@@ -467,6 +483,12 @@ module DungeonCritters
         end
       end
 
+      def register(email:, password:, &callback)
+        operation(:register, callback) do |completion|
+          @client.register(email: email, password: password, &completion)
+        end
+      end
+
       def refresh(&callback)
         operation(:refresh, callback) { |completion| @client.refresh(&completion) }
       end
@@ -717,6 +739,10 @@ module DungeonCritters
 
       def login(email:, password:, &callback)
         auth!.login(email: email, password: password, &callback)
+      end
+
+      def register(email:, password:, &callback)
+        auth!.register(email: email, password: password, &callback)
       end
 
       def refresh(&callback)

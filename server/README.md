@@ -62,6 +62,9 @@ El cliente del juego necesita `DUNGEON_CRITTERS_API_URL`,
 valor debe identificar de forma estable el build y los plugins compatibles;
 sin él, la sincronización de partidas permanece desactivada. No incluir
 certificados privados, tokens ni credenciales en el repositorio.
+En la pantalla de cuenta, `Y` cambia entre inicio de sesión y registro. Tras
+registrarse, hay que verificar el correo antes de iniciar sesión; el envío real
+y el flujo gráfico aún deben comprobarse.
 
 Argon2id usa formato PHC con `m=19456`, `t=2`, `p=1`. Los tokens se almacenan
 solamente como SHA-256, la renovación rota el token y cada cuenta mantiene como
