@@ -3,6 +3,8 @@
 require_relative 'test_helper'
 require_relative '../server/lib/dungeon_critters_server'
 require_relative '../server/opaque_save_api'
+require 'open3'
+require 'rbconfig'
 
 if ENV.key?('TEST_DATABASE_URL')
   require 'pg'
@@ -71,6 +73,37 @@ if ENV.key?('TEST_DATABASE_URL')
       assert_equal 409, status
       assert_equal 'idempotency_key_reused', rejected.fetch('code')
       assert_equal 1, count('save_versions')
+    end
+
+    def test_isolated_staging_sql_creates_private_schema_and_refuses_existing_schema
+      schema = "opaque_staging_test_#{SecureRandom.hex(12)}"
+      sql, status = Open3.capture2(
+        RbConfig.ruby, File.expand_path('../tools/prepare_isolated_staging_sql.rb', __dir__), schema
+      )
+      assert status.success?
+      before = @admin.exec("SELECT count(*) FROM information_schema.tables WHERE table_schema = 'public'").first.fetch('count')
+      @admin.exec(sql)
+      created = true
+      tables = @admin.exec_params(
+        'SELECT count(*) FROM information_schema.tables WHERE table_schema = $1', [schema]
+      ).first.fetch('count')
+      assert_equal '8', tables
+      public_privileges = @admin.exec_params(
+        'SELECT count(*) FROM pg_namespace n, aclexplode(n.nspacl) acl WHERE n.nspname = $1 AND acl.grantee = 0',
+        [schema]
+      ).first.fetch('count')
+      assert_equal '0', public_privileges
+      assert_equal before, @admin.exec("SELECT count(*) FROM information_schema.tables WHERE table_schema = 'public'").first.fetch('count')
+      assert_raises(PG::DuplicateSchema) { @admin.exec(sql) }
+      @admin.exec('ROLLBACK')
+      assert_equal '8', @admin.exec_params(
+        'SELECT count(*) FROM information_schema.tables WHERE table_schema = $1', [schema]
+      ).first.fetch('count')
+    ensure
+      if @admin && created
+        @admin.exec('ROLLBACK') if @admin.transaction_status != PG::PQTRANS_IDLE
+        @admin.exec("DROP SCHEMA #{PG::Connection.quote_ident(schema)} CASCADE")
+      end
     end
 
     def test_concurrent_divergent_uploads_preserve_one_head_and_one_conflict

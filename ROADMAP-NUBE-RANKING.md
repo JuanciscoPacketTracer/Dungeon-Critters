@@ -41,7 +41,9 @@ autenticación existentes. El servidor no interpreta el archivo de partida.
   de Supabase existente. El usuario confirmó después que ese proyecto es de
   producción y autorizó trabajar en él: preservar intactas las tablas y datos
   anteriores y usar exclusivamente un esquema aislado para las pruebas. Las
-  cuentas y ranuras de prueba empiezan vacías.
+  cuentas y ranuras de prueba empiezan vacías. El usuario indicó que no desea
+  preparar una copia previa porque las partidas actuales no son importantes;
+  esto no satisface el requisito de ensayo de backup y restauración de #16.
 - **Health:** el usuario aprobó `GET /health` público con respuesta mínima para
   Render. Es una comprobación de vida del proceso, no de PostgreSQL ni correo.
 - **Restore diferido:** el usuario acepta el riesgo técnico de confiar en
@@ -132,15 +134,18 @@ aceptación humana:
   esquema anterior, incompatible con las migraciones locales. No aplicar
   `001`/`002` encima de ese esquema. El usuario aprobó aislar el esquema nuevo
   con cuentas de prueba nuevas dentro del proyecto de producción. Las herramientas
-  disponibles no incluyen `apply_migration`; preparar la creación del esquema
-  y sus permisos sin modificar `public` antes de usar la API. Se preparó
+  disponibles no incluyen `apply_migration`. Se preparó
+  `tools/prepare_isolated_staging_sql.rb` para generar la creación transaccional
+  del esquema y sus tablas sin modificar `public`; verificada localmente, pero
+  aún no ejecutada en Supabase. Los permisos del rol de aplicación siguen
+  pendientes. Se preparó
   `render.yaml` con Puma, Ruby 3.4.4, variables externas y despliegue
   automático apagado; se probó `/health` por HTTP en Puma local, no en Render.
   El usuario informó conexión GitHub/Render y una clave Resend existente con
   permiso de envío; no se accedió a la clave ni se desplegó. Tampoco se
   verificaron TLS del PSDK, una instalación de prueba ni un segundo Windows.
 - **Verificación local actual:** `bundle exec ruby test/run.rb`, con
-  `TEST_DATABASE_URL` configurada, pasó con 126 pruebas y 915 assertions, sin
+  `TEST_DATABASE_URL` configurada, pasó con 127 pruebas y 921 assertions, sin
   fallos, errores ni skips. Sin PostgreSQL, la suite anterior pasó con 113
   pruebas y 817 assertions. `ruby -c` del runtime PSDK pasó anteriormente para
   seis scripts y el servidor; la sintaxis del nuevo test y `git diff --check`

@@ -20,6 +20,14 @@ estén listos. Para correo de prueba restringido al titular de Resend, se puede
 usar `onboarding@resend.dev`; otros destinatarios requieren un dominio propio
 verificado.
 
+`ruby tools\prepare_isolated_staging_sql.rb` genera SQL transaccional para
+crear `dungeon_critters_staging` a partir de las dos migraciones vigentes;
+falla si el esquema ya existe, no modifica `public` y revoca acceso de PUBLIC,
+anon, authenticated y service_role al esquema y sus tablas. Antes de ejecutar
+el SQL, verificar que el proyecto de Supabase es el destino autorizado. Todavía
+hay que preparar un rol de aplicación limitado y conexión TLS; no usar la
+cuenta administradora de Supabase en Render.
+
 Los tests sustituyen Resend por un doble; no se ha enviado correo real. La
 configuración externa de PostgreSQL, Resend y el dominio debe verificarse antes
 del despliegue. El enlace de verificación contiene el token en el fragmento de
