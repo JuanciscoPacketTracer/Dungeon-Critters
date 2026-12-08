@@ -1,49 +1,48 @@
-# Heroku staging
+# Render staging
 
-This deployment runs the API and the outbox worker as separate Heroku
-processes. It expects the five SQL migrations to be applied to the target
-PostgreSQL database before either process handles real traffic.
+Render hosts the API as a web service. The application also defines an outbox
+worker command; Render requires a separate Background Worker service to run it.
+Confirm whether that service exists and uses the same reviewed source revision
+and compatible environment before relying on account email delivery. Apply the
+five SQL migrations to the target PostgreSQL database before the backend
+handles real traffic.
 
 ## Build and processes
 
 The repository pins Ruby to the 3.4 release line in `Gemfile` and declares
-Puma explicitly. Heroku uses the root `Procfile`:
+Puma explicitly. Configure the Render services with these commands:
 
 ```text
 web: RACK_ENV=production bundle exec puma -b tcp://0.0.0.0:$PORT server/config.ru
 worker: RACK_ENV=production bundle exec ruby server/bin/outbox_worker.rb
 ```
 
-Both processes must run with `RACK_ENV=production`; the Procfile sets it
-explicitly so neither depends on the application's development default. The
-`web` process must use Heroku's `$PORT` and bind to `0.0.0.0`. Scale the worker
-separately:
+Set `RACK_ENV=production` for both services. The web service must use Render's
+`$PORT` and bind to `0.0.0.0`. Configure and scale the Background Worker
+separately in Render; a `Procfile` does not create a second Render service.
 
-```powershell
-heroku ps:scale web=1 worker=1 --app <HEROKU_APP_NAME>
-heroku ps --app <HEROKU_APP_NAME>
-heroku logs --tail --app <HEROKU_APP_NAME>
-```
+Use the Render dashboard to inspect service health, instance counts, logs and
+the deployed commit. Do not assume a Git push deploys automatically; verify the
+service's Auto-Deploy setting before publishing a revision.
 
 ## Config Vars
 
 Required by the API and/or worker:
 
 - `DATABASE_URL`: PostgreSQL connection URI from the Supabase Connect dialog.
-  For a persistent Heroku process, use the shared pooler in session mode,
+  For a persistent Render service, use the shared pooler in session mode,
   normally on port `5432`; do not commit the URI.
 - `RESEND_API_KEY`: Resend API key placeholder, for example
   `<RESEND_API_KEY>`.
 - `RESEND_FROM_EMAIL`: verified sender address, for example
   `Dungeon Critters <noreply@example.invalid>`.
-- `PUBLIC_API_URL`: HTTPS public API origin, for example
-  `https://<HEROKU_APP_NAME>.herokuapp.com`.
+- `PUBLIC_API_URL`: HTTPS public API origin shown for the Render web service.
 - `VERIFICATION_TOKEN_SECRETS`: token-key JSON configured for the server;
   provide a secret placeholder such as `<VERIFICATION_TOKEN_SECRETS_JSON>`.
 - `VERIFICATION_TOKEN_KEY_VERSION`: active verification-token key version,
   for example `v1`.
 - `SAVE_REFERENCE_CATALOG_JSON`: JSON catalog accepted by the save-upload
-  validator. Keep it below Heroku's combined Config Vars limit of 64 KiB.
+  validator. Keep it within Render's supported environment-variable limits.
 
 Optional worker tuning variables:
 
@@ -54,9 +53,9 @@ Optional worker tuning variables:
 
 The opaque cloud-save and leaderboard API is an additional opt-in feature.
 Its `server/db/20261208_opaque_saves.sql` migration is not part of the five
-account migrations below and must be applied only once, after a separate
-staging backup and migration review. Do not apply it to a shared or production
-schema as part of the ordinary account deployment. Keep
+account migrations below and must be reviewed and applied separately, only
+once, after a backup of the target and explicit authorization. Do not apply it
+as part of an ordinary account deployment. Keep
 `DUNGEON_CRITTERS_OPAQUE_SAVES_ENABLED=false` (or unset) until the compatible
 backend and client are ready. Enabling the routes requires
 `DUNGEON_CRITTERS_OPAQUE_SAVES_ENABLED=true` and matching
@@ -64,7 +63,7 @@ backend and client are ready. Enabling the routes requires
 `DUNGEON_CRITTERS_COMPATIBILITY_ID` values. The client must use that same
 compatibility ID.
 
-`RACK_ENV=production` is mandatory for both Heroku processes. It enables
+`RACK_ENV=production` is mandatory for both Render services. It enables
 production HTTPS and verification-secret checks; do not replace it with the
 development default. Do not put secret values in Git, a Procfile, or chat.
 For a local PowerShell run, set it only in the current process, for example:
@@ -75,8 +74,8 @@ $env:RESEND_API_KEY = '<RESEND_API_KEY>'
 $env:VERIFICATION_TOKEN_SECRETS = '<VERIFICATION_TOKEN_SECRETS_JSON>'
 ```
 
-For Heroku, enter values with `heroku config:set` from a private terminal or
-the Heroku dashboard; never paste them into repository files.
+Enter values in the Render dashboard's Environment settings; never paste
+secret values into repository files, issues, logs or chat.
 
 ## Migration order and transaction safety
 
@@ -153,8 +152,8 @@ Invoke-WebRequest http://127.0.0.1:9292/v1/accounts/verify-email
 The application has no dedicated health endpoint. Do not start the real worker
 against an unprepared database: it requires `DATABASE_URL`, the Resend and
 verification settings, and the migrated outbox schema. Once those are
-available in staging, start it through the Heroku `worker` process and verify
-`heroku logs` contains `outbox worker started`.
+available in staging, start it through the Render Background Worker and verify
+its logs contain `outbox worker started`.
 
 Synthetic smoke validation recorded for this package: Puma and the worker
 started against disposable PostgreSQL with synthetic configuration, and the
@@ -166,35 +165,34 @@ test a failure inside a migration.
 The upload smoke test must use a synthetic account, token, and trainer payload
 from the test fixtures or catalog. It must not use a real save or secret.
 
-## Prepared staging update and authorization
+## Deployment status and authorization
 
-On 3 December 2026 the user authorized committing/pushing reviewed Hito 1
-changes and migrations/deployment exclusively to staging. This supersedes
-the earlier review/preparation-only authorization. It does not authorize
-using production, discarding unrelated changes, or bypassing backup and
-target-identification gates.
+On 8 December 2026 the user authorized preparing a direct production update
+without a restore rehearsal. This does not mean a migration or deployment has
+already happened. The active Render service revision and configuration still
+need confirmation in its dashboard.
 
 Read-only observations on 2 December 2026:
 
-- The latest GitHub-recorded deployment for `dungeon-critters-service` is
+- A previous GitHub-recorded deployment for `dungeon-critters-service` is
   `7990120370`, SHA `533e91ac615835519c010db29780b358319a085f`, with recorded
-  status `success` on 23 November. The active Heroku release/configuration was
-  not independently retrieved.
+  status `success` on 23 November. This historical deployment does not identify
+  the currently active Render service revision.
 - HTTPS GET of the verification page returned 200; GET of the recovery page
   returned 400. Recovery is therefore not currently usable through that page.
-- No Heroku CLI was found locally. The GitHub workflow list contains
+- No Render CLI was available locally. The GitHub workflow list contains
   PostgreSQL checks and Pages deployment, but no API deployment workflow.
-  The actual publication method still needs to be confirmed; a commit/push
-  must not be assumed authorized.
+  Deployments must be verified and initiated from the Render dashboard.
 
-Before applying an update, confirm that the database is exclusively staging,
-obtain separate migration/deployment authorization, and prepare its backup
-and rollback procedure. Pause both web and worker while applying the
-five-file transaction and replacing both processes with the same reviewed
-code. Resume only with matching code/schema and the required production-mode
-configuration. The previous worker does not understand recovery outbox
-purposes: do not roll it back while recovery messages remain pending without
-a reviewed queue-preservation plan.
+The user created a production database backup on 8 December 2026. Its
+509,472-byte custom-format file passed `pg_restore --list` and was verified as
+EFS-encrypted. A full restore was not rehearsed; the user explicitly accepted
+proceeding without that test. No production migration or deployment has been
+run. Before proceeding, verify the Render service and its database target,
+then coordinate the web and worker update against the reviewed schema. The
+previous worker does not understand recovery outbox purposes: do not roll it
+back while recovery messages remain pending without a reviewed queue-preservation
+plan.
 
 For the manual mail check, inspect Resend **Domains** and confirm the sender
 domain is **Verified**; do not share Config Var values, API keys, mail bodies,
@@ -216,25 +214,22 @@ DPAPI under another Windows user remains unverified because no second test
 user is available. The different-entropy check does not satisfy that case.
 The Hito 1 completion gate remains open.
 
-## Heroku, Supabase and Resend: current staging configuration
+## Render, Supabase and Resend: current staging configuration
 
-The original [operation plan](operacion-prueba-gratuita.md) describes Render.
-The existing staging app is hosted on Heroku, uses Supabase only as PostgreSQL,
-and sends mail through Resend HTTPS. This records the observed staging
-configuration; it does not change the approved production architecture.
+The API is hosted on Render, uses Supabase as PostgreSQL, and sends mail
+through Resend HTTPS. Verify the active Render service and database target in
+their dashboards before changing either one.
 
-On 3 December 2026 the user reported GitHub publication from `main` with
-automatic deployments disabled. The Heroku Deploy panel also exposed
-`Enable Automatic Deploys`, consistent with that setting. Publishing code
-and deploying it are therefore separate actions; keep automatic deployments
-disabled throughout the migration.
+Publishing a Git revision and deploying it are separate actions. Confirm the
+Render service's Auto-Deploy setting before publishing or deploying a revision.
 
-The user reported these Config Var names, without sharing their values:
+The application expects these Config Var names. Their presence and values in
+the current Render services have not been independently verified:
 
 | Variable | Consumer and purpose | Handling |
 | --- | --- | --- |
-| `DATABASE_URL` | API and worker; Supabase PostgreSQL connection | Secret; verify the project and staging-only use privately |
-| `RACK_ENV` | API and worker; must be `production` on Heroku | Non-secret; enables production validation |
+| `DATABASE_URL` | API and worker; Supabase PostgreSQL connection | Secret; verify the project and intended environment privately |
+| `RACK_ENV` | API and worker; must be `production` on Render | Non-secret; enables production validation |
 | `PUBLIC_API_URL` | Worker; origin used in email links | HTTPS staging origin, not the database URL |
 | `RESEND_API_KEY` | Worker; Resend HTTPS authorization | Secret; never copy to game scripts or logs |
 | `RESEND_FROM_EMAIL` | Worker; authorized sender | Currently the Resend testing sender `onboarding@resend.dev` |
@@ -254,23 +249,26 @@ A read-only query through the configured Supabase connector returned the
 eight existing public tables: `users`, `sessions`, `email_verifications`,
 `email_outbox`, `public_profiles`, `public_alias_reservations`, `cloud_slots`,
 and `save_versions`. Recovery tables were absent. This is compatible with
-the old schema, but table names alone do not prove that the connector and
-Heroku `DATABASE_URL` target the same project.
+the old schema, but table names alone do not prove that the connector and the
+Render `DATABASE_URL` target the same project.
 
 Before any remote write:
 
-1. Privately match the project reference in the Heroku connection username/host
-   with the intended Supabase project. Confirm it is not shared with production.
-2. Record the current Heroku release/SHA and web/worker quantities without
-   changing dyno plans or creating paid resources.
+1. Privately match the project reference in the Render database connection
+   username/host with the intended Supabase project.
+2. Record the current Render commit/SHA and web/worker instance counts without
+   changing service plans or creating paid resources.
 3. Use a protected connection environment and an encrypted location outside
    the repository for [the export script](../scripts/operations/export-database.sh).
    Do not paste the connection string into chat or a command transcript.
-4. Verify the dump with `pg_restore --list` and rehearse restoring it into an
-   empty isolated local database. A file listing alone is not a restore test.
-5. Only then pause both processes and execute the reviewed five-file batch.
+4. The current backup passed `pg_restore --list`, but no full restore rehearsal
+   was performed; this residual recovery risk was explicitly accepted by the
+   user for this production update.
+5. Confirm the Render web service and any Background Worker, then coordinate
+   the reviewed migration batch with the matching backend release and rollback
+   plan.
 
-No hosted migration or deployment has been executed by this preflight.
+No hosted migration or deployment has been executed as of this update.
 Local headless revalidation on 3 December: **219 tests, 1217 assertions,
 0 failures, 0 errors, 24 skips**. PostgreSQL integration and TLS fixtures were
 not configured for this repeat run; the earlier isolated-database evidence

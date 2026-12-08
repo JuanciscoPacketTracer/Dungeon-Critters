@@ -134,14 +134,13 @@ instala el hook de `Scene_Map` cuando la clase ya existe.
   y el ciclo con correo real todavía requieren validación gráfica.
 
 **El hito no se declara completo.** Faltan entrega de correo real con una
-cuenta de prueba, comprobación DPAPI bajo otro usuario Windows, validación
-del ingress para límites IP y autorización antes de cualquier despliegue o
-migración externa. Argon2 se serializa por proceso; no se ha validado una
-topología con varios procesos o réplicas.
-El usuario autorizó solo revisar/preparar staging y confirmó que no dispone
-de otro usuario Windows. La página de verificación alojada respondió 200 y
-la de recuperación, 400; la actualización permanece sin aplicar. Los pasos
-preparados están en [staging](heroku-staging.md).
+cuenta de prueba, comprobación DPAPI bajo otro usuario Windows y validación
+del ingress para límites IP. Argon2 se serializa por proceso; no se ha
+validado una topología con varios procesos o réplicas.
+El usuario autorizó el 8 de diciembre preparar una actualización directa a
+producción sin ensayo de restauración. El respaldo cifrado y legible existe,
+pero aún no se han aplicado migraciones ni desplegado el backend. El estado
+operativo se registra en [Render staging](render-staging.md).
 
 ### Archivos modificados en esta continuación
 
@@ -155,12 +154,13 @@ preparados están en [staging](heroku-staging.md).
   [runtime](../test/online/game_auth_runtime_test.rb) y
   [DPAPI](../test/online/protected_token_store_test.rb).
 - Documentación: este documento,
-  [staging](heroku-staging.md), [recuperación](password-recovery-24.md) y
+  [staging](render-staging.md), [recuperación](password-recovery-24.md) y
   [perfil](profile-alias-25.md).
 
 No se crearon ni eliminaron archivos del proyecto en esa continuación.
 Se conservaron los cambios anteriores y ajenos en ambos árboles. La evidencia
 anterior se obtuvo sin commit, push, despliegue ni modificación de issues.
 El 3 de diciembre el usuario autorizó publicar los cambios revisados del
-hito y actualizar exclusivamente staging. El estado operativo y las puertas
-todavía pendientes se registran en [staging](heroku-staging.md).
+hito y actualizar staging. El 8 de diciembre autorizó preparar el despliegue
+directo en producción sin ensayo de restauración. El estado operativo y las
+puertas todavía pendientes se registran en [Render staging](render-staging.md).

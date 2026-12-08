@@ -29,15 +29,14 @@ salida de terminal. Render no puede alojar datos persistentes de la aplicación:
 su sistema de archivos se pierde al reiniciar, redesplegar o suspender una
 instancia gratuita.
 
-### Staging existente en Heroku
+### Servicios de Render
 
-Este procedimiento conserva el diseño original basado en Render; no describe
-el proveedor del staging actualmente usado. La configuración observada de
-Heroku + Supabase PostgreSQL + Resend, sus variables, limitación del remitente
-gratuito, autorización y puertas de respaldo/migración están documentadas en
-[Heroku staging](heroku-staging.md#heroku-supabase-and-resend-current-staging-configuration).
-No aplicar instrucciones de Render a esa app ni asumir que Heroku ofrece los
-mismos planes gratuitos, endpoint de salud o mecanismo de respaldo.
+Render aloja la API; Supabase proporciona PostgreSQL y Resend el correo
+transaccional. La configuración y los límites operativos se describen en
+[Render staging](render-staging.md#render-supabase-and-resend-current-staging-configuration).
+Verifica el servicio, su revisión y el destino de la base en sus paneles antes
+de aplicar cambios. La configuración de staging no debe asumirse idéntica a
+producción.
 
 ## Antes de abrir la prueba
 
