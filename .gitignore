@@ -3,3 +3,6 @@ lib/
 !server/
 !server/lib/
 !server/lib/**
+/Saves/
+/.gameopts
+/Error.log
