@@ -151,6 +151,39 @@ de entorno; los secretos no pertenecen al ejecutable. Consultar
 [la configuración del servidor del prototipo](https://github.com/JuanciscoPacketTracer/dungeon-critters/blob/issue-23-sessions/server/README.md)
 antes de desplegar.
 
+## Bloqueos de integración con main
+
+La rama `integration/cloud-release` parte de `main` y preserva su código; no
+incluye aún las funciones de nube del prototipo. No debe interpretarse como
+una versión de nube terminada.
+
+- **Cuentas incompatibles:** `main` y el prototipo tienen implementaciones
+  distintas y esquemas de sesión diferentes (`refresh_expires_at` frente a
+  `expires_at`). Copiar un servidor sobre el otro rompería funciones o datos.
+  La integración debe mantener las garantías de sesión de `main`, adaptar el
+  cliente y probar registro, renovación, revocación y recuperación.
+- **Tablas incompatibles:** ambos usan el nombre `save_versions`, pero `main`
+  lo asocia a `cloud_slot_id` y un códec estructurado; el prototipo usa
+  `slot`, bytes opacos y métricas de ranking. No se pueden aplicar ambas
+  definiciones sobre la misma tabla. Hace falta un diseño de migración que
+  conserve los registros anteriores, pruebe los dos esquemas con datos
+  sintéticos y especifique cómo se recuperan los datos existentes. No se
+  debe convertir automáticamente un save estructurado en `Marshal`.
+- **TLS del servidor:** `main` exige `verify-full` para PostgreSQL en
+  producción. La conexión directa del prototipo no demuestra esa garantía.
+  La integración debe reutilizar y probar la protección de `main`, sin
+  depender solamente de parámetros externos.
+- **Cambios de Studio mezclados:** los datos compilados locales incluyen
+  cambios de otros frentes además de los textos de nube. Deben regenerarse
+  desde fuentes revisadas en una copia separada, sin publicar por accidente
+  trabajo ajeno o partidas.
+
+Antes de ejecutar una migración o desplegar se necesitan respaldo y ensayo
+aislado, inventario de datos de cada entorno y autorización específica. La
+integración debe conservar los registros del prototipo en staging y los datos
+existentes del backend anterior, sin presentar una transferencia como validada
+antes de comprobarla.
+
 ## Acciones pendientes para la entrega
 
 1. Acordar con el responsable y, si corresponde, el docente qué constituye
