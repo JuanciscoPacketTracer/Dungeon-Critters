@@ -45,3 +45,8 @@ bundle exec ruby test/run.rb
 The suite never loads `Game.rb`, starts the graphical game, or accesses local
 save files. Client tests can use `DungeonCritters::Online::ControlledTransport`
 to queue API responses and inspect versioned requests without network access.
+
+## Cloud persistence
+
+The [cloud persistence deliverable](docs/persistencia-nube-entregable.md)
+describes the remote data model, requirements, evidence, and outstanding gaps.
