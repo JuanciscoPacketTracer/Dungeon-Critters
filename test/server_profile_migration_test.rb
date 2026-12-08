@@ -99,6 +99,7 @@ class ServerProfileMigrationTest < Minitest::Test
       003_password_recovery.sql
       20261119_34_cloud_save_versions.sql
       20261120_25_public_profiles.sql
+      20261208_opaque_saves.sql
     ], migration_names
     assert_operator migration_names.index('001_sessions.sql'), :<,
                      migration_names.index('002_outbox_retry_state.sql')

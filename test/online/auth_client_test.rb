@@ -3,11 +3,36 @@
 require_relative '../test_helper'
 require_relative '../support/controlled_transport'
 require_relative '../../scripts/00001 Online/00000 AuthClient'
+require 'open3'
+require 'rbconfig'
 require 'tempfile'
 require 'tmpdir'
 
 class AuthClientTest < Minitest::Test
   RESPONSE_HEADERS = { 'Content-Type' => 'application/json' }.freeze
+
+  def test_authentication_scripts_load_from_compiled_package_without_source_files
+    directory = File.expand_path('../../scripts/00001 Online', __dir__)
+    files = Dir[File.join(directory, '00000*.rb')].sort
+    script = <<~RUBY
+      ARGV.each do |path|
+        binary = RubyVM::InstructionSequence.compile(
+          File.read(path), "RMXP/\#{File.basename(path)}", '.'
+        ).to_binary
+        RubyVM::InstructionSequence.load_from_binary(binary).eval
+      end
+      abort 'token store missing' unless defined?(DungeonCritters::Online::ProtectedTokenStore)
+      abort 'auth client missing' unless defined?(DungeonCritters::Online::AuthClient)
+    RUBY
+
+    Dir.mktmpdir do |empty_release|
+      output, status = Open3.capture2e(
+        { 'DUNGEON_CRITTERS_API_URL' => '', 'DUNGEON_CRITTERS_CA_FILE' => '' },
+        RbConfig.ruby, '--disable-gems', '-e', script, *files, chdir: empty_release
+      )
+      assert status.success?, output
+    end
+  end
 
   def setup
     @transport = DungeonCritters::Online::ControlledTransport.new
@@ -84,6 +109,20 @@ class AuthClientTest < Minitest::Test
     assert_equal({ 'email' => 'player@example.com' }, JSON.parse(requests[1][:body]))
     assert_equal({ 'Authorization' => 'Bearer access-1' }, requests[3][:headers].slice('Authorization'))
     assert_equal({ 'alias' => 'new-player' }, JSON.parse(requests[4][:body]))
+  end
+
+  def test_cloud_verification_requires_an_explicit_boolean_from_the_server
+    [true, false, nil, 'true'].each do |verified|
+      transport = DungeonCritters::Online::ControlledTransport.new
+      client = DungeonCritters::Online::AuthClient.new(transport, backoff: [], sleeper: ->(_seconds) {})
+      body = { 'access_token' => 'access', 'refresh_token' => 'refresh' }
+      body['email_verified'] = verified unless verified.nil?
+      transport.enqueue_response(status: 200, headers: RESPONSE_HEADERS, body: JSON.generate(body))
+
+      result = client.login(email: 'player@example.invalid', password: 'synthetic').wait(2)
+      assert_equal verified != 'true', result.success?
+      assert_equal verified == true, client.email_verified?
+    end
   end
 
   def test_wait_returns_without_blocking_past_timeout

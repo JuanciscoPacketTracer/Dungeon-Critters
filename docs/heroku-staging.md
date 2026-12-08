@@ -52,6 +52,18 @@ Optional worker tuning variables:
 - `OUTBOX_BACKOFF_MAX`
 - `OUTBOX_MAX_ATTEMPTS`
 
+The opaque cloud-save and leaderboard API is an additional opt-in feature.
+Its `server/db/20261208_opaque_saves.sql` migration is not part of the five
+account migrations below and must be applied only once, after a separate
+staging backup and migration review. Do not apply it to a shared or production
+schema as part of the ordinary account deployment. Keep
+`DUNGEON_CRITTERS_OPAQUE_SAVES_ENABLED=false` (or unset) until the compatible
+backend and client are ready. Enabling the routes requires
+`DUNGEON_CRITTERS_OPAQUE_SAVES_ENABLED=true` and matching
+`DUNGEON_CRITTERS_GAME_VERSION`, `DUNGEON_CRITTERS_PSDK_VERSION`, and
+`DUNGEON_CRITTERS_COMPATIBILITY_ID` values. The client must use that same
+compatibility ID.
+
 `RACK_ENV=production` is mandatory for both Heroku processes. It enables
 production HTTPS and verification-secret checks; do not replace it with the
 development default. Do not put secret values in Git, a Procfile, or chat.

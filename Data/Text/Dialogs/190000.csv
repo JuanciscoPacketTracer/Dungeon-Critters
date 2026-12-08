@@ -1,0 +1,160 @@
+en,es
+Quests,Misiones
+Crafting,Fabricación
+Ranking,Clasificación
+Cloud saves,Partidas en nube
+Public profile,Perfil público
+Loading ranking...,Consultando ranking...
+Error: %{error},Error: %{error}
+No results yet.,No hay resultados todavía.
+Casual ranking (declared; *: you),Ranking casual (declarado; *: tú)
+Med: %{medals}  Sp: %{species}  %{time},Med: %{medals}  Esp: %{species}  %{time}
+Left/right: page,Izq/der: página
+Up/down: rows,Arr/ab: filas
+A: retry,A: reintentar
+B: back,B: volver
+Session restored,Sesión recuperada
+Email: %{email},Correo: %{email}
+Password: %{password},Contraseña: %{password}
+Register (F2 / Y: sign in),Registro (F2 / Y: iniciar sesión)
+Sign in F2:reg F3:resend F4:recover,Entrar F2:reg F3:correo F4:recuperar
+ (X: retry), (X: reintentar)
+Cloud: %{status}%{hint},Nube: %{status}%{hint}
+Enter: continue | Esc: back,Enter: continuar | Esc: volver
+Password must have at least 12 characters.,Contraseña de al menos 12 caracteres.
+Enter your email and password.,Introduce correo y contraseña.
+Enter your email and a password of at least 12 characters.,Introduce correo y contraseña de al menos 12 caracteres.
+Creating account...,Creando cuenta...
+Check your email and verify your account to enable cloud features.,Revisa tu correo y verifica la cuenta para habilitar la nube.
+Registration cancelled; check your email before retrying.,Registro cancelado; revisa tu correo antes de reintentar.
+Could not create account. Check your email or sign in.,No se pudo crear la cuenta. Comprueba el correo o inicia sesión.
+Registration was not confirmed. Check your email before retrying.,No se confirmó el registro. Revisa tu correo antes de reintentar.
+Signing in...,Iniciando sesión...
+Signed in,Sesión iniciada
+Operation cancelled,Operación cancelada
+Could not sign in,No se pudo iniciar sesión
+Signing out...,Cerrando sesión...
+Signed out,Sesión cerrada
+Could not sign out,No se pudo cerrar sesión
+Loading profile...,Consultando perfil...
+Choose a public alias.,Elige un alias público.
+Alias updated.,Alias actualizado.
+Could not update profile: %{error},No se pudo actualizar el perfil: %{error}
+Alias: %{alias},Alias: %{alias}
+Enter/A: save | Esc/B: back,Enter/A: guardar | Esc/B: volver
+Saving alias...,Guardando alias...
+That alias is already in use.,Ese alias ya está en uso.
+You can change your alias only once every 30 days.,El alias solo se puede cambiar una vez cada 30 días.
+Verify your email before saving your alias.,Verifica el correo antes de guardar el alias.
+Could not update profile (HTTP %{status}: %{code}).,No se pudo actualizar el perfil (HTTP %{status}: %{code}).
+Could not update profile (HTTP %{status}).,No se pudo actualizar el perfil (HTTP %{status}).
+Restore cancelled.,Restauración cancelada.
+WARNING: loading a remote save can execute Ruby code. A: confirm; B: cancel.,"AVISO: al cargar una partida remota, Marshal puede ejecutar código Ruby. A: confirmar; B: cancelar."
+Slot %{slot}: %{status},Ranura %{slot}: %{status}
+Could not load or download: %{error},No se pudo consultar o descargar: %{error}
+Loading cloud history...,Consultando historial remoto...
+This slot has no cloud versions.,Esta ranura no tiene versiones remotas.
+History %{slot}; declared score,Historial %{slot}; score declarado
+local; cloud unconfirmed,local; nube sin confirmar
+sync pending,sincronización pendiente
+synced,sincronizado
+conflict; local branch available,conflicto; rama local disponible
+error; attention required,error; requiere atención
+Med %{medals} | Sp %{species} | %{time},Med %{medals} | Esp %{species} | %{time}
+A: confirm remote restore,A: confirmar carga remota
+B: cancel,B: cancelar
+Up/down: select,Arr/ab: elegir
+Left/right: page,Izq/der: página
+A: restore,A: recuperar
+A: restore (off),A: recuperar (no)
+X: local branch,X: rama local
+Restore disabled: another Windows test is required (#43).,Recuperación desactivada: falta prueba en otro Windows (#43).
+No empty local slot is available for this version.,No hay una ranura local vacía disponible para recuperar esta versión.
+Restored to slot %{slot}. Return to the title and select Play.,Partida recuperada en la ranura %{slot}. Vuelve al título y elige Jugar.
+Could not restore the save: %{error},No se pudo recuperar la partida: %{error}
+Account and cloud,Cuenta y nube
+Arrows: select | A: open | B: back,Flechas: elegir | A: abrir | B: volver
+Account / sign in or out,Cuenta / iniciar o cerrar sesión
+Cloud history,Historial de nube
+Public profile,Perfil público
+Casual ranking,Ranking casual
+Sign in to view your profile and history.,Inicia sesión para consultar tu perfil e historial.
+Public ranking is available without signing in.,El ranking público está disponible sin sesión.
+Could not restore session. Sign in again.,No se pudo recuperar la sesión. Inicia sesión de nuevo.
+Session is no longer valid. Sign in again.,La sesión ya no es válida. Inicia sesión de nuevo.
+Could not renew session. Retrying...,No se pudo renovar la sesión. Reintentando...
+Could not renew session. Retries stopped.,No se pudo renovar la sesión. Se detuvieron los reintentos.
+Online authentication is not configured.,La autenticación online no está configurada.
+The session cannot be saved on this device.,La sesión no se puede guardar en este dispositivo.
+Cloud synchronization requires a compatibility setting.,La sincronización de partidas requiere una compatibilidad configurada.
+Cloud synchronization is ready.,La sincronización en la nube está lista.
+Local save confirmed; synchronization pending.,Guardado local confirmado; sincronización pendiente.
+Local save confirmed; cloud queue unavailable: %{error},Guardado local confirmado; cola en la nube no disponible: %{error}
+Preparing a new version from the local branch...,Preparando una nueva versión desde la rama local...
+Could not prepare the local branch: %{error},No se pudo preparar la rama local: %{error}
+Synchronizations are pending.,Hay sincronizaciones pendientes.
+Cloud conflict: keep both versions; use the local branch to advance.,Conflicto de nube: conserva ambas versiones; usa la rama local para avanzar.
+Synchronization errors require a manual retry.,Hay errores de sincronización que requieren reintento manual.
+Save synchronized to the cloud.,Partida sincronizada con la nube.
+Synchronization pending: %{error},Sincronización pendiente: %{error}
+Cloud conflict: keep both versions and check history.,Conflicto de nube: conserva ambas versiones y revisa el historial.
+Sync error (HTTP %{status}); retry manually.,Error de sincronización (HTTP %{status}); reintenta manualmente.
+retry manually.,reintenta manualmente.
+will retry automatically.,se reintentará automáticamente.
+Synchronization error: %{error}; %{retry},Error de sincronización: %{error}; %{retry}
+Cloud synchronization is not configured.,La sincronización en la nube no está configurada.
+Could not load ranking: %{error},No se pudo consultar el ranking: %{error}
+Accepted,Aceptada
+Conflict,Conflicto
+root,raíz
+Quest: %{name},Misión: %{name}
+abilities,habilidades
+Compare: unverified score,Comparar: score no verificado
+Local conflict,Conflicto local
+Remote head (at lookup),Cabeza remota (consulta)
+unknown,desconocido
+No remote head,Sin cabeza remota
+A: use local | B: back,A: usar local | B: volver
+A: retry | B: back,A: reintentar | B: volver
+A: compare conflict,A: comparar conflicto
+Loading comparison...,Consultando comparación...
+Comparison failed: %{error},Error al comparar: %{error}
+Game %{game} | PSDK %{psdk} | ID %{compat},Juego %{game} | PSDK %{psdk} | ID %{compat}
+Resend verification (F3 back),Reenviar correo (F3 volver)
+Enter your account email and password.,Introduce el correo y la contraseña de tu cuenta.
+Sending verification email...,Enviando correo de verificación...
+Check your email for the new verification link.,Revisa tu correo para ver el nuevo enlace de verificación.
+Please wait a minute before resending.,Por favor espera un minuto antes de reenviar.
+Check your credentials or sign in if already verified.,Revisa tus datos o inicia sesión si ya verificaste la cuenta.
+Could not confirm sending. Check your email before retrying.,No se confirmó el envío. Revisa tu correo antes de reintentar.
+Slot %{slot}: incompatible build. Update the game and save again.,Ranura %{slot}: versión incompatible. Actualiza el juego y guarda de nuevo.
+Slot %{slot}: server build not configured. Contact the operator.,Ranura %{slot}: servidor sin compatibilidad configurada. Contacta al operador.
+Too many attempts. Wait and try again.,Demasiados intentos. Espera y vuelve a intentarlo.
+Account service unavailable. Try again later.,Servicio de cuenta no disponible. Inténtalo más tarde.
+Recovery email (F4: code),Correo de recuperación (F4: código)
+Recovery code (F4: sign in),Código de recuperación (F4: entrar)
+Enter your email and press Enter.,Introduce el correo y pulsa Enter.
+Paste the code and press Enter.,Pega el código y pulsa Enter.
+Code: %{code},Código: %{code}
+Clipboard has no text.,El portapapeles no contiene texto.
+Requesting recovery...,Solicitando recuperación...
+"If eligible, check email. Open the link and paste the code.","Si procede, revisa tu correo. Abre el enlace y pega el código."
+Could not confirm the request. Check email before retrying.,No se confirmó la solicitud. Revisa el correo antes de reintentar.
+Checking code...,Comprobando código...
+Invalid or expired code. Request another.,Código inválido o caducado. Solicita otro.
+Could not confirm recovery. Request a new code.,No se confirmó la recuperación. Solicita otro código.
+ribbons,cintas
+No ribbons yet.,Todavía no tiene cintas.
+Title:,Título:
+None,Ninguno
+Enter credentials to resend. F2 or F3: sign in; F4: sign out.,Ingresa tus datos para reenviar. F2 o F3: entrar; F4: salir.
+Press A to sign out or B to go back.,Pulsa A para cerrar sesión o B para volver.
+Verify your email in Account to enable cloud features.,Verifica tu correo en Cuenta para habilitar la nube.
+WARNING: restore,AVISO: restauración
+Shift+L/R: slot,Mayús+izq/der: ranura
+Checking account before restoring...,Comprobando cuenta antes de restaurar...
+Slot %{slot} will be replaced.,Se reemplazará la ranura %{slot}.
+An existing save is backed up.,Se hará copia si existe partida.
+The save uses Ruby Marshal.,La partida usa Marshal de Ruby.
+Loading it can execute code.,Al cargarla puede ejecutar código.
+Restore only trusted files.,Restaura solo archivos de confianza.

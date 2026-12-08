@@ -6,7 +6,7 @@ require 'openssl'
 require 'time'
 require 'timeout'
 require 'uri'
-require_relative '00000 ProtectedTokenStore'
+require_relative '00000 0 ProtectedTokenStore' unless defined?(DungeonCritters::Online::ProtectedTokenStore)
 
 module DungeonCritters
   module Online
@@ -26,7 +26,7 @@ module DungeonCritters
       end
 
       Session = Struct.new(
-        :access_token, :refresh_token, :expires_at, :access_expires_at, :refresh_expires_at,
+        :access_token, :refresh_token, :expires_at, :access_expires_at, :refresh_expires_at, :email_verified,
         keyword_init: true
       )
       Cancellation = Struct.new(:error, keyword_init: true)
@@ -237,6 +237,10 @@ module DungeonCritters
         @state_mutex.synchronize { !@session.nil? }
       end
 
+      def email_verified?
+        @state_mutex.synchronize { @session&.email_verified == true }
+      end
+
       def restore_session(session)
         unless session.is_a?(Session) && session.access_token.is_a?(String) &&
                !session.access_token.empty? && session.refresh_token.is_a?(String) &&
@@ -352,12 +356,19 @@ module DungeonCritters
           raise ContractError, 'session response must be an object'
         end
 
+        verified = attributes.fetch('email_verified') do
+          warn('DungeonCritters server did not report email verification; cloud access remains disabled')
+          false
+        end
+        raise ContractError, 'email_verified must be a boolean' unless verified == true || verified == false
+
         session = Session.new(
           access_token: required_token(attributes, 'access_token'),
           refresh_token: required_token(attributes, 'refresh_token'),
           expires_at: attributes['expires_at'],
           access_expires_at: attributes['access_expires_at'],
-          refresh_expires_at: attributes['refresh_expires_at']
+          refresh_expires_at: attributes['refresh_expires_at'],
+          email_verified: verified
         ).freeze
         accepted = @state_mutex.synchronize do
           next false unless @generation == generation
@@ -479,6 +490,7 @@ module DungeonCritters
 
     class GameAuth
       DEFAULT_REFRESH_BACKOFF = [1, 2, 4].freeze
+      SESSION_RETRY_INTERVAL = 30
 
       Result = Struct.new(:status, :value, :error, keyword_init: true) do
         def success?
@@ -623,6 +635,10 @@ module DungeonCritters
         @client.authenticated?
       end
 
+      def email_verified?
+        @client.email_verified?
+      end
+
       def requires_login?
         @schedule_mutex.synchronize { @requires_login }
       end
@@ -745,7 +761,7 @@ module DungeonCritters
       end
 
       def transient_error?(error)
-        error.is_a?(IOError) || error.is_a?(SystemCallError) || error.is_a?(Timeout::Error)
+        error.is_a?(IOError) || error.is_a?(SystemCallError) || error.is_a?(SocketError) || error.is_a?(Timeout::Error)
       end
 
       def schedule_refresh(result)
@@ -775,14 +791,10 @@ module DungeonCritters
                                 'La sesión ya no es válida. Inicia sesión de nuevo.'
                               end
           elsif refresh_failure_code(result.error) == :transient_error
-            if @refresh_retry_index < @refresh_backoff.length
-              @next_refresh_at = @clock.call + @refresh_backoff[@refresh_retry_index]
-              @refresh_retry_index += 1
-              @status_message = 'No se pudo renovar la sesión. Reintentando...'
-            else
-              @next_refresh_at = nil
-              @status_message = 'No se pudo renovar la sesión. Se detuvieron los reintentos.'
-            end
+            delay = @refresh_backoff[@refresh_retry_index] || SESSION_RETRY_INTERVAL
+            @next_refresh_at = @clock.call + delay
+            @refresh_retry_index += 1
+            @status_message = 'No se pudo renovar la sesión. Reintentando...'
           else
             @next_refresh_at = nil
             @status_message = 'No se pudo renovar la sesión. Se detuvieron los reintentos.'
@@ -953,6 +965,10 @@ module DungeonCritters
         auth!.authenticated?
       end
 
+      def email_verified?
+        auth!.email_verified?
+      end
+
       def update
         auth = runtime_mutex.synchronize { @auth }
         auth&.update
@@ -971,10 +987,10 @@ module DungeonCritters
       end
 
       def install_scene_map_hook
-        return unless defined?(Scene_Map)
-        return if Scene_Map < SceneMapAuthHook
+        return unless defined?(::Scene_Map)
+        return if ::Scene_Map < SceneMapAuthHook
 
-        Scene_Map.prepend(SceneMapAuthHook)
+        ::Scene_Map.prepend(SceneMapAuthHook)
       end
 
       def auth!
@@ -1007,6 +1023,7 @@ module DungeonCritters
       def update
         result = super
         GameAuthRuntime.update
+        CloudSaveRuntime.update if defined?(CloudSaveRuntime)
         result
       end
     end

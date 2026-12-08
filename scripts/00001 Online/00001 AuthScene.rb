@@ -2,6 +2,12 @@
 
 module DungeonCritters
   module Online
+    module TextInputControls
+      def self.shift_pressed?
+        Input::Keyboard.press?(Input::Keyboard::LShift) || Input::Keyboard.press?(Input::Keyboard::RShift)
+      end
+    end
+
     class LoginForm
       attr_reader :email, :password, :field
 
@@ -130,6 +136,7 @@ module DungeonCritters
         def update
           result = super
           GameAuthRuntime.update
+          CloudSaveRuntime.update if defined?(CloudSaveRuntime)
           result
         end
 
@@ -423,9 +430,9 @@ module DungeonCritters
       end
     end
 
-    if defined?(Scene_Map) && defined?(GameAuthScene)
+    if defined?(::Scene_Map) && defined?(GameAuthScene)
       GameAuthRuntime.install_scene_map_hook
-      Scene_Map.add_call_scene(:call_game_auth) { Input.trigger?(:START) }
+      ::Scene_Map.add_call_scene(:call_game_auth) { Input.trigger?(:START) }
 
       if defined?(Scene_Title) && defined?(UI::TitleControls)
         module AuthTitleControls
@@ -437,7 +444,8 @@ module DungeonCritters
             @account_bg.ox = @account_bg.width / 2
             @account_bg.shader = @shader
             @font_id = 20
-            add_text(160, 218, 0, 24, 'Cuenta', 1, 1, color: 9)
+            label = defined?(DungeonCritters::Online::Text) ? DungeonCritters::Online::Text.get(:hub_title) : 'Cuenta'
+            add_text(160, 218, 0, 24, label, 1, 1, color: 9)
             self.index = @index
           end
 
@@ -450,12 +458,20 @@ module DungeonCritters
         UI::TitleControls.prepend(AuthTitleControls) unless UI::TitleControls < AuthTitleControls
 
         module AuthTitleScene
+          def update
+            result = super
+            GameAuthRuntime.update
+            CloudSaveRuntime.update if defined?(CloudSaveRuntime)
+            result
+          end
+
           private
 
           def action_a
             return super unless @title_controls&.index == 2
 
-            call_scene(GameAuthScene)
+            scene = defined?(OnlineHubScene) ? OnlineHubScene : GameAuthScene
+            call_scene(scene)
           end
 
           def action_up
@@ -513,7 +529,7 @@ module DungeonCritters
         Scene_Title.prepend(AuthTitleScene) unless Scene_Title < AuthTitleScene
       end
 
-      class Scene_Map
+      class ::Scene_Map
         def call_game_auth
           call_scene(DungeonCritters::Online::GameAuthScene)
         end

@@ -18,7 +18,8 @@ class ProtectedTokenStoreTest < Minitest::Test
       refresh_token: 'synthetic-refresh-token',
       expires_at: '2026-11-20T20:00:00Z',
       access_expires_at: '2026-11-20T20:00:00Z',
-      refresh_expires_at: '2026-12-20T20:00:00Z'
+      refresh_expires_at: '2026-12-20T20:00:00Z',
+      email_verified: true
     ).freeze
   end
 
@@ -53,6 +54,15 @@ class ProtectedTokenStoreTest < Minitest::Test
     contents = File.binread(@path)
     File.binwrite(@path, 'BAD!' + contents.byteslice(4..))
     assert_raises(Online::ProtectedTokenStore::Error) { @store.load }
+  end
+
+  def test_old_session_with_unknown_verification_cannot_enable_cloud
+    attributes = @store.send(:session_attributes, @session)
+    attributes.delete('email_verified')
+    restored = @store.send(:session_from, attributes)
+    assert_nil restored.email_verified
+    attributes['email_verified'] = 'true'
+    assert_raises(Online::ProtectedTokenStore::Error) { @store.send(:session_from, attributes) }
   end
 
   def test_delete_removes_the_protected_session

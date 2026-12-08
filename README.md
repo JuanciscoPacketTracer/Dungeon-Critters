@@ -50,3 +50,33 @@ to queue API responses and inspect versioned requests without network access.
 
 The [cloud persistence deliverable](docs/persistencia-nube-entregable.md)
 describes the remote data model, requirements, evidence, and outstanding gaps.
+
+## Develop and run with PSDK
+
+Open this project in Pokémon Studio and run it with the installed PSDK. Online
+account, cloud-save history, and leaderboard code lives in the project's
+numbered `scripts` folders and is loaded by the normal PSDK project loader.
+No standalone APK or packaged executable is required for development.
+
+Remote features require these environment variables to be present in the
+Pokémon Studio process before it starts:
+
+- `DUNGEON_CRITTERS_API_URL`: HTTPS base URL for a compatible API deployment.
+- `DUNGEON_CRITTERS_CA_FILE`: path to a readable PEM CA bundle used to verify
+  the HTTPS server certificate.
+- `DUNGEON_CRITTERS_COMPATIBILITY_ID`: build identifier that exactly matches
+  the server's configured game, PSDK, and compatibility versions.
+
+Set these values in the local development environment or launch Pokémon Studio
+from a shell that already has them. Do not put credentials, tokens, database
+URLs, or private keys in the repository. The account session is stored locally
+using Windows DPAPI. If the required client settings are absent, online
+account and cloud operations remain unavailable; local play and local saves
+continue to work.
+
+The opaque-save API is a separate, opt-in server feature. Before remote cloud
+saves can work, the deployment must have the additive
+`server/db/20261208_opaque_saves.sql` migration applied and the server must be
+configured with `DUNGEON_CRITTERS_OPAQUE_SAVES_ENABLED=true` and matching build
+version variables. This repository change does not apply the migration or
+deploy the server. Do not assume an existing deployment supports these routes.

@@ -242,7 +242,7 @@ class AuthSceneTest < Minitest::Test
     refute_includes auth.authorization_headers.inspect, 'refresh-2'
   end
 
-  def test_automatic_refresh_retries_transient_errors_with_bounded_backoff
+  def test_automatic_refresh_recovers_after_extended_offline_period
     now = Time.utc(2026, 11, 20, 20, 0, 0)
     transport = DungeonCritters::Online::ControlledTransport.new
     auth = DungeonCritters::Online::GameAuth.new(
@@ -282,9 +282,21 @@ class AuthSceneTest < Minitest::Test
     auth.update
     auth.update
     wait_for_requests(transport, 4)
-    wait_for_status(auth, 'No se pudo renovar la sesión. Se detuvieron los reintentos.')
-    assert_equal 'No se pudo renovar la sesión. Se detuvieron los reintentos.', auth.status_message
+    Timeout.timeout(2) { sleep(0.001) until auth.instance_variable_get(:@next_refresh_at) == now + 30 }
+    assert_equal 'No se pudo renovar la sesión. Reintentando...', auth.status_message
     refute auth.requires_login?
+    now += 29
+    auth.update
+    assert_equal 4, transport.requests.length
+    now += 1
+    transport.enqueue_response(
+      status: 200, headers: RESPONSE_HEADERS,
+      body: session_json('access-2', 'refresh-2', access_expires_at: now + 60)
+    )
+    auth.update
+    Timeout.timeout(2) do
+      sleep(0.001) until auth.authorization_headers == { 'Authorization' => 'Bearer access-2' }
+    end
   end
 
   def test_invalid_automatic_refresh_stops_retries_and_requests_login

@@ -98,7 +98,8 @@ module DungeonCritters
             'refresh_token' => session.refresh_token,
             'expires_at' => session.expires_at,
             'access_expires_at' => session.access_expires_at,
-            'refresh_expires_at' => session.refresh_expires_at
+            'refresh_expires_at' => session.refresh_expires_at,
+            'email_verified' => session.email_verified
           }
           session_from(attributes)
           attributes
@@ -113,12 +114,17 @@ module DungeonCritters
 
             Time.iso8601(value)
           end
+          verified = attributes['email_verified']
+          unless verified.nil? || verified == true || verified == false
+            raise Error, 'protected token contents are invalid'
+          end
           DungeonCritters::Online::AuthClient::Session.new(
             access_token: required_token(attributes, 'access_token'),
             refresh_token: required_token(attributes, 'refresh_token'),
             expires_at: attributes.fetch('expires_at'),
             access_expires_at: attributes.fetch('access_expires_at'),
-            refresh_expires_at: attributes.fetch('refresh_expires_at')
+            refresh_expires_at: attributes.fetch('refresh_expires_at'),
+            email_verified: verified
           ).freeze
         end
 

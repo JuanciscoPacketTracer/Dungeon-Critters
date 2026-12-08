@@ -2,9 +2,11 @@
 
 Entregable solicitado: **18-NOV-2026**. Este documento contrasta los requisitos
 9.1–9.6 con el prototipo de la rama `issue-23-sessions`; no certifica que
-estén todos cumplidos. **El prototipo todavía no está integrado en esta rama**:
-su backend y esquema difieren de los de `main`. El contrato vigente y los
-bloqueos se mantienen en
+estén todos cumplidos. El cliente de cuenta, guardados opacos y ranking se
+integran en el código fuente del proyecto para ejecutarse con el cargador
+normal de PSDK. La nube de esta integración necesita un backend compatible y
+configuración local; no se ha desplegado. El contrato y los bloqueos se
+mantienen en
 [el roadmap del prototipo](https://github.com/JuanciscoPacketTracer/dungeon-critters/blob/issue-23-sessions/ROADMAP-NUBE-RANKING.md)
 y en el issue #9.
 
@@ -119,64 +121,59 @@ red no responde; no demuestra la escritura ni la experiencia gráfica. Para
 la evidencia visual usar cuentas y partidas de prueba, ocultar datos personales
 y nunca mostrar cabeceras de autorización. No publicar volcados ni payloads.
 
-## Preparación del ejecutable Windows
+## Uso durante el desarrollo con PSDK
 
-Se compiló una copia aislada con PSDK 3.0.6: produjo `Release\Game.exe`,
-sus archivos Ruby y los datos empaquetados. La copia no contenía partidas ni
-sesiones. Se comprobó que los scripts de cuenta, nube y ranking están en el
-paquete y que su Ruby carga las dependencias HTTPS y DPAPI desde el propio
-paquete. Su identidad se calculó dos veces con el mismo resultado. **No se ha
-arrancado gráficamente ni comprobado la nube desde ese ejecutable**; tampoco
-se han verificado derechos de redistribución, por lo que no es una entrega
-distribuible.
+Las funciones online se integran en los scripts del proyecto y se cargan al
+abrirlo con Pokémon Studio/PSDK. No hace falta generar un APK ni un ejecutable
+empaquetado para desarrollarlas.
 
-Para repetir la compilación, trabajar en una copia separada del proyecto,
-sin partidas, sesiones, claves ni datos personales, con `APPDATA` aislado.
-El compilador modifica datos de esa copia y crea `Release`; no debe ejecutarse
-sobre las partidas o la instalación de un jugador. Con PSDK instalado:
+Para activar las solicitudes remotas, el proceso de PSDK debe heredar estas
+variables locales:
 
-```powershell
-$env:PSDK_BINARY_PATH = "$env:LOCALAPPDATA\Programs\pokemon-studio\resources\psdk-binaries\"
-& (Join-Path $env:PSDK_BINARY_PATH 'ruby.exe') --disable-gems Game.rb --util=project_compilation
-```
+- `DUNGEON_CRITTERS_API_URL`: URL HTTPS de la API compatible.
+- `DUNGEON_CRITTERS_CA_FILE`: ruta a un bundle CA PEM legible para validar TLS.
+- `DUNGEON_CRITTERS_COMPATIBILITY_ID`: identidad configurada también en el
+  servidor para la combinación de versiones del juego y PSDK.
 
-Antes de ejecutar el juego, calcular desde el repositorio la identidad del
-paquete limpio con `ruby tools\build_compatibility_id.rb C:\ruta\Release`. La
-herramienta admite el directorio `Saves` de la raíz solo si está vacío y
-rechaza enlaces y varias rutas privadas conocidas; no detecta todos los
-secretos ni demuestra que el paquete esté completo. Guardar la identidad
-fuera del paquete y coordinarla con las versiones y la configuración del
-servidor. El cliente necesita URL de API, CA e identidad mediante variables
-de entorno; los secretos no pertenecen al ejecutable. Consultar
-[la configuración del servidor del prototipo](https://github.com/JuanciscoPacketTracer/dungeon-critters/blob/issue-23-sessions/server/README.md)
-antes de desplegar.
+No se incluyen valores privados ni tokens en el repositorio. La cuenta guarda
+su sesión protegida con DPAPI de Windows. Sin la configuración, el juego sigue
+en modo local y muestra que la autenticación o la nube no están disponibles.
+
+La API opaca requiere aplicar la migración aditiva
+`server/db/20261208_opaque_saves.sql` y activar explícitamente
+`DUNGEON_CRITTERS_OPAQUE_SAVES_ENABLED=true` en un backend compatible. La
+migración y el despliegue no forman parte de esta integración; el servidor
+actual de staging no debe considerarse compatible hasta verificarlo.
 
 ## Bloqueos de integración con main
 
-La rama `integration/cloud-release` parte de `main` y preserva su código; no
-incluye aún las funciones de nube del prototipo. No debe interpretarse como
-una versión de nube terminada.
+La rama `integration/cloud-release` parte de `main` y contiene el código
+fuente de la integración. Tener los scripts en el proyecto no demuestra por
+sí solo que el servicio remoto esté desplegado ni configurado.
 
-- **Cuentas incompatibles:** `main` y el prototipo tienen implementaciones
-  distintas y esquemas de sesión diferentes (`refresh_expires_at` frente a
-  `expires_at`). Copiar un servidor sobre el otro rompería funciones o datos.
-  La integración debe mantener las garantías de sesión de `main`, adaptar el
-  cliente y probar registro, renovación, revocación y recuperación.
+- **Cuentas incompatibles:** la integración experimental reutiliza las
+  sesiones y perfiles de `main` y añade el estado explícito de verificación.
+  Si el servidor anterior no informa ese estado, el cliente mantiene la nube
+  bloqueada. Un token protegido antiguo sin ese campo necesita renovarse o
+  iniciar sesión otra vez. Falta validación real de extremo a extremo.
 - **Tablas incompatibles:** ambos usan el nombre `save_versions`, pero `main`
   lo asocia a `cloud_slot_id` y un códec estructurado; el prototipo usa
   `slot`, bytes opacos y métricas de ranking. No se pueden aplicar ambas
-  definiciones sobre la misma tabla. Hace falta un diseño de migración que
-  conserve los registros anteriores, pruebe los dos esquemas con datos
-  sintéticos y especifique cómo se recuperan los datos existentes. No se
-  debe convertir automáticamente un save estructurado en `Marshal`.
-- **TLS del servidor:** `main` exige `verify-full` para PostgreSQL en
-  producción. La conexión directa del prototipo no demuestra esa garantía.
-  La integración debe reutilizar y probar la protección de `main`, sin
-  depender solamente de parámetros externos.
-- **Cambios de Studio mezclados:** los datos compilados locales incluyen
-  cambios de otros frentes además de los textos de nube. Deben regenerarse
-  desde fuentes revisadas en una copia separada, sin publicar por accidente
-  trabajo ajeno o partidas.
+  definiciones sobre la misma tabla. La migración experimental crea tablas
+  `opaque_` separadas; una prueba PostgreSQL sintética conservó una versión
+  estructurada. No convierte saves estructurados ni migra los datos opacos
+  existentes de staging: aún falta diseñar y verificar su traslado.
+- **TLS y permisos del servidor:** la integración reutiliza el helper
+  PostgreSQL de `main`, que exige `verify-full` en producción. Las nuevas
+  tablas habilitan RLS sin políticas públicas; una prueba local confirmó que
+  un rol de lectura sin bypass no ve las versiones. El rol del backend y los
+  permisos y políticas efectivos de Supabase requieren revisión en el entorno
+  real antes de cualquier migración.
+- **Configuración y despliegue:** el cliente requiere URL, CA e identidad
+  compatibles con el servidor. El staging existente usa un backend anterior
+  y no demuestra compatibilidad con las rutas opacas; faltan migración y
+  despliegue autorizados. La reconexión tiene pruebas headless, pero no se ha
+  comprobado en el PSDK conectado al backend nuevo.
 
 Antes de ejecutar una migración o desplegar se necesitan respaldo y ensayo
 aislado, inventario de datos de cada entorno y autorización específica. La
@@ -192,8 +189,9 @@ antes de comprobarla.
    requiere autorización.
 2. Implementar y probar el registro final y el top 10 con validaciones
    server-side e idempotencia, sin perder el guardado local.
-3. Preparar y probar un paquete Windows limpio; coordinar versiones e
-   identidad de compatibilidad con el backend. No habilitar restore de
-   producto antes de sus gates de seguridad y validación.
+3. Configurar y probar el flujo de desarrollo normal con PSDK contra un
+   backend compatible. No se requiere generar un APK o ejecutable empaquetado.
+   No habilitar restore de producto antes de sus gates de seguridad y
+   validación.
 4. Completar las cinco evidencias con datos de prueba reales y redactados,
    incluyendo dos ejecuciones independientes y un fallo de red.

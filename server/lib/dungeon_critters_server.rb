@@ -41,6 +41,8 @@ module DungeonCritters
     class AuthenticationError < StandardError; end
     class EmailVerificationRequired < AuthenticationError; end
     class ConflictError < StandardError; end
+    class AliasCooldownError < ConflictError; end
+    class AliasUnavailableError < ConflictError; end
     class ConfigurationError < StandardError; end
     class OutboxPersistenceError < StandardError; end
     class OutboxLeaseLostError < StandardError; end
@@ -972,7 +974,7 @@ module DungeonCritters
         end
       rescue StandardError => error
         if defined?(PG::UniqueViolation) && error.is_a?(PG::UniqueViolation)
-          raise ConflictError, 'alias is already in use'
+          raise AliasUnavailableError, 'alias is already in use'
         end
 
         raise
@@ -993,18 +995,18 @@ module DungeonCritters
       def validate_change_window(profile, now)
         return unless profile && profile.alias_changed_at + ALIAS_CHANGE_INTERVAL > now
 
-        raise ConflictError, 'alias change is not available yet'
+        raise AliasCooldownError, 'alias change is not available yet'
       end
 
       def validate_available(normalized, user_id, now)
         current = @store.profiles.values.find { |profile| profile.alias_normalized == normalized }
         return if current && current.user_id == user_id
-        raise ConflictError, 'alias is already in use' if current
+        raise AliasUnavailableError, 'alias is already in use' if current
 
         reservation = @store.alias_reservations[normalized]
         return unless reservation && reservation.released_at + ALIAS_RESERVATION_TTL > now
 
-        raise ConflictError, 'alias is reserved'
+        raise AliasUnavailableError, 'alias is reserved'
       end
 
       def reusable_reservation?(normalized, now)
@@ -1082,7 +1084,10 @@ module DungeonCritters
           user = @store.users.fetch(session.user_id)
           raise EmailVerificationRequired, 'email verification required' if require_verified && !user.verified_at
 
-          { 'user_id' => session.user_id, 'expires_at' => session.access_expires_at.iso8601 }
+          {
+            'user_id' => session.user_id, 'expires_at' => session.access_expires_at.iso8601,
+            'email_verified' => !user.verified_at.nil?
+          }
         end
       end
 
@@ -1119,13 +1124,14 @@ module DungeonCritters
           'refresh_token' => refresh_token,
           'expires_at' => session.access_expires_at.iso8601,
           'access_expires_at' => session.access_expires_at.iso8601,
-          'refresh_expires_at' => session.refresh_expires_at.iso8601
+          'refresh_expires_at' => session.refresh_expires_at.iso8601,
+          'email_verified' => !user.verified_at.nil?
         }
       end
     end
 
     class App
-      attr_reader :session_service
+      attr_reader :session_service, :profile_service
 
       def initialize(account_service: nil, session_service: nil, profile_service: nil)
         @store = if account_service || session_service
@@ -1143,6 +1149,7 @@ module DungeonCritters
         @sessions = session_service || SessionService.new(store: @store, hasher: hasher)
         @profiles = profile_service || ProfileService.new(store: @store)
         @session_service = @sessions
+        @profile_service = @profiles
       end
 
       def call(env)

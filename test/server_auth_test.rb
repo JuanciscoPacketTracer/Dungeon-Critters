@@ -59,6 +59,7 @@ class ServerAuthTest < Minitest::Test
   def test_unverified_account_has_a_restricted_session_until_verification
     register_account(email: 'Player@Example.com', password: 'a secure password')
     session = @sessions.login(email: 'player@example.com', password: 'a secure password')
+    assert_equal false, session.fetch('email_verified')
     app = DungeonCritters::Server::App.new(account_service: @accounts, session_service: @sessions)
     request = Rack::MockRequest.new(app)
     headers = { 'HTTP_AUTHORIZATION' => "Bearer #{session.fetch('access_token')}" }
@@ -76,6 +77,7 @@ class ServerAuthTest < Minitest::Test
 
     assert_equal 200, request.get('/v1/profile', headers).status
     refute_empty @sessions.current(access_token: session.fetch('access_token')).fetch('user_id')
+    assert_equal true, @sessions.renew(refresh_token: session.fetch('refresh_token')).fetch('email_verified')
   end
 
   def test_unknown_account_verifies_against_dummy_digest

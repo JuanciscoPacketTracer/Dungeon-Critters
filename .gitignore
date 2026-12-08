@@ -6,3 +6,6 @@ lib/
 /Saves/
 /.gameopts
 /Error.log
+.env
+.env.*
+!.env.example

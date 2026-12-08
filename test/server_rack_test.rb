@@ -10,6 +10,7 @@ require_relative '../server/lib/save_upload'
 class ServerRackTest < Minitest::Test
   def setup
     @database_url = ENV['DATABASE_URL']
+    @opaque_setting = ENV.delete('DUNGEON_CRITTERS_OPAQUE_SAVES_ENABLED')
     ENV['DATABASE_URL'] = 'local-test-only'
     store = DungeonCritters::Server::InMemoryStore.new
     @original_store_constructor = DungeonCritters::Server::PostgresStore.method(:new)
@@ -24,6 +25,7 @@ class ServerRackTest < Minitest::Test
     DungeonCritters::Server::PostgresStore.define_singleton_method(:new, &@original_store_constructor)
     DungeonCritters::Server::PostgresSaveStore.define_singleton_method(:new, &@original_save_store_constructor)
     ENV['DATABASE_URL'] = @database_url
+    ENV['DUNGEON_CRITTERS_OPAQUE_SAVES_ENABLED'] = @opaque_setting
   end
 
   def test_config_ru_preserves_problem_response_status_headers_and_body
@@ -50,6 +52,34 @@ class ServerRackTest < Minitest::Test
     assert_equal 413, response.status
     assert_equal 'application/problem+json', response['Content-Type']
     refute_includes response.body, 'x' * 100
+  end
+
+  def test_opaque_routes_are_enabled_explicitly_without_changing_account_routes
+    previous = ENV['DUNGEON_CRITTERS_OPAQUE_SAVES_ENABLED']
+    ENV['DUNGEON_CRITTERS_OPAQUE_SAVES_ENABLED'] = 'true'
+    repository = DungeonCritters::OpaqueSaves::InMemoryRepository.new
+    repository.add_token('synthetic-access-token', user_id: 'player')
+    repository.update_profile('player', 'Tester', Time.now.utc)
+    app = nil
+    DungeonCritters::OpaqueSaves::PostgresRepository.stub(:new, repository) do
+      app, = Rack::Builder.parse_file(File.expand_path('../server/config.ru', __dir__))
+    end
+    request = Rack::MockRequest.new(app)
+
+    ranking = request.get('/v1/leaderboard')
+    assert_equal 200, ranking.status
+    assert_equal [], JSON.parse(ranking.body).fetch('items')
+    profile = request.get('/v1/me/profile', 'HTTP_AUTHORIZATION' => 'Bearer synthetic-access-token')
+    assert_equal 'Tester', JSON.parse(profile.body).fetch('public_alias')
+    assert_equal 401, request.get('/v1/saves').status
+    assert_equal 401, request.post('/v1/sessions', 'CONTENT_TYPE' => 'application/json',
+                                   input: JSON.generate('email' => 'nobody@example.invalid', 'password' => 'wrong')).status
+  ensure
+    ENV['DUNGEON_CRITTERS_OPAQUE_SAVES_ENABLED'] = previous
+  end
+
+  def test_opaque_routes_are_disabled_by_default
+    assert_equal 400, @request.get('/v1/leaderboard').status
   end
 
   def test_production_public_api_url_requires_https
